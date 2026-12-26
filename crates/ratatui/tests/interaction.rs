@@ -118,3 +118,89 @@ fn editor_traps_shortcuts_and_palette_searches_cjk() {
     assert_eq!(s.form().values()["name"], Value::Text("细雨".into()));
     assert_eq!(s.form().focus_id(), Some("gap"));
 }
+
+#[test]
+fn touch_waits_for_release_and_swipes_do_not_change_values() {
+    let mut s = make(10);
+    let mut g = Grid::touch();
+    let mut input = Input::default();
+    let screen = paint(&mut g, &s, &input, 40, 12);
+    let (x, y) = find(&screen, "切");
+    let before = s.document();
+    g.touch_start(x, y);
+    assert_eq!(s.document(), before);
+    g.touch_move(x, y - 3);
+    g.touch_end(x, y - 3, &mut s, &mut input).unwrap();
+    assert_eq!(s.form().focus_id(), Some("name"));
+    assert_eq!(s.document(), before);
+    g.key(&mut s, &mut input, Key::Up).unwrap();
+    paint(&mut g, &s, &input, 40, 12);
+    g.touch_start(x, y);
+    // Sliding off and back is not a tap.
+    g.touch_move(x + 6, y);
+    g.touch_end(x, y, &mut s, &mut input).unwrap();
+    assert_eq!(s.document(), before);
+    g.touch_start(x, y);
+    g.invalidate();
+    paint(&mut g, &s, &input, 40, 12);
+    g.touch_end(x, y, &mut s, &mut input).unwrap();
+    assert_eq!(s.document(), before);
+    g.touch_start(x, y);
+    paint(&mut g, &s, &input, 40, 12);
+    g.touch_end(x, y + 1, &mut s, &mut input).unwrap();
+    assert_eq!(s.form().values()["wrap"], Value::Flag(false));
+}
+
+#[test]
+fn panel_wraps_and_scrolls_without_moving_the_form() {
+    let mut s = make(1).panel("当前预览", |v| {
+        format!("　　\u{1b}开头{:?}\n{}结尾", v["name"], "家👩‍👩‍👧‍👦".repeat(80))
+    });
+    let mut g = Grid::touch();
+    let mut i = Input::default();
+    g.key(&mut s, &mut i, Key::Char('v')).unwrap();
+    assert_eq!(s.dialog().unwrap().kind, DialogKind::Panel);
+    assert!(!s.dialog().unwrap().body.contains('\x1b'));
+    let b = paint(&mut g, &s, &i, 24, 6);
+    find(&b, "开");
+    g.key(&mut s, &mut i, Key::Move(Motion::End, false))
+        .unwrap();
+    let b = paint(&mut g, &s, &i, 24, 6);
+    find(&b, "尾");
+    g.key(&mut s, &mut i, Key::Escape).unwrap();
+    assert_eq!(s.form().focus_id(), Some("wrap"));
+    assert!(!s.dirty());
+    for (width, height) in [(24, 6), (40, 12), (80, 24), (120, 40)] {
+        paint(&mut g, &s, &i, width, height);
+        g.key(&mut s, &mut i, Key::F1).unwrap();
+        paint(&mut g, &s, &i, width, height);
+        g.key(&mut s, &mut i, Key::Escape).unwrap();
+    }
+}
+
+#[test]
+fn stepper_draft_only_commits_valid_integers_and_can_cancel() {
+    let mut s = Session::new(
+        "number",
+        "数值",
+        vec![Field::stepper("x", "X", 100, -100, 100, "px")],
+    )
+    .unwrap();
+    let mut input = Input::default();
+    input.key(&mut s, Key::Enter).unwrap();
+    assert_eq!(input.selection(), Some("100"));
+    input.key(&mut s, Key::Paste("300".into())).unwrap();
+    assert_eq!(input.key(&mut s, Key::Enter), Err(Reject::Limit));
+    assert_eq!(input.editing().unwrap().1.text(), "300");
+    assert!(!s.dirty());
+    input.key(&mut s, Key::Escape).unwrap();
+    input.key(&mut s, Key::Paste("xx".into())).unwrap();
+    assert_eq!(input.key(&mut s, Key::Ctrl('s')), Err(Reject::Integer));
+    input.key(&mut s, Key::Ctrl('a')).unwrap();
+    input.key(&mut s, Key::Paste("-52".into())).unwrap();
+    let Signal::Store(doc) = input.key(&mut s, Key::Ctrl('s')).unwrap() else {
+        panic!()
+    };
+    assert_eq!(doc.fields["x"], Value::Number(-52));
+    assert!(!input.in_text());
+}

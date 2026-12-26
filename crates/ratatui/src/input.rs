@@ -47,10 +47,14 @@ impl Input {
     }
     pub fn commit(&mut self, session: &mut Session) -> Result<(), Reject> {
         if let Some((id, editor)) = &self.edit {
-            session.send(Intent::on(
-                id,
-                Action::Set(Value::Text(editor.text().to_owned())),
-            ))?;
+            let field = session.form().get(id).ok_or(Reject::Missing)?;
+            let value = match &field.control {
+                Control::Stepper { .. } => {
+                    Value::Number(editor.text().trim().parse().map_err(|_| Reject::Integer)?)
+                }
+                _ => Value::Text(editor.text().to_owned()),
+            };
+            session.send(Intent::on(id, Action::Set(value)))?;
             self.edit = None;
         }
         Ok(())
@@ -63,9 +67,16 @@ impl Input {
         let result = s.send(intent);
         if matches!(result, Ok(Signal::BeginEdit)) {
             let f = s.form().current().ok_or(Reject::NoFocus)?;
-            if let Control::Text { value, limit } = &f.control {
-                self.edit = Some((f.id.clone(), Editor::new(value, *limit)?));
-            }
+            let editor = match &f.control {
+                Control::Text { value, limit } => Editor::new(value, *limit)?,
+                Control::Stepper { value, .. } => {
+                    let mut number = Editor::new(&value.to_string(), 12)?;
+                    number.select_all();
+                    number
+                }
+                _ => return Err(Reject::Unsupported),
+            };
+            self.edit = Some((f.id.clone(), editor));
         }
         if let Some(dialog) = s.dialog().filter(|d| d.kind == DialogKind::Palette) {
             if self
@@ -93,6 +104,7 @@ impl Input {
             match key {
                 Escape => {
                     self.edit = None;
+                    s.notify("已取消本次输入", false);
                     return Ok(Signal::None);
                 }
                 Enter => {
@@ -136,24 +148,18 @@ impl Input {
             Ctrl('y') => Intent::Redo,
             Char('/') | Ctrl('p') => Intent::Palette,
             Char('?') | F1 => Intent::Help,
+            Char('v') if s.panel_title().is_some() => Intent::Panel,
             F2 => Intent::CycleTheme,
             Char('x') if s.progress().is_some() => Intent::CancelTask,
             Down | Tab => Action::Next.into(),
             Up | BackTab => Action::Previous.into(),
             Move(Motion::Left, _) | Char('-') => Action::Decrease.into(),
             Move(Motion::Right, _) | Char('+') => Action::Increase.into(),
-            Enter | Char(' ') => {
-                let f = s.form().current().ok_or(Reject::NoFocus)?;
-                match &f.control {
-                    Control::Choice { .. } => Intent::Select { id: f.id.clone() },
-                    Control::Stepper { .. } => Action::Increase.into(),
-                    _ => Action::Activate.into(),
-                }
-            }
+            Enter | Char(' ') => Action::Activate.into(),
             Paste(text)
                 if matches!(
                     s.form().current().map(|f| &f.control),
-                    Some(Control::Text { .. })
+                    Some(Control::Text { .. } | Control::Stepper { .. })
                 ) =>
             {
                 self.issue(s, Action::Activate.into())?;

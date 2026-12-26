@@ -2,7 +2,7 @@
 //! externally modified file. Writes use a sibling temporary file.
 use crate::{Document, Session, Signal};
 use std::{
-    fs,
+    fs::{self, File, OpenOptions},
     io::{self, Write},
     path::{Path, PathBuf},
 };
@@ -24,6 +24,35 @@ fn inspect(path: &Path) -> io::Result<Option<Vec<u8>>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e),
     }
+}
+
+// The destination inode changes on every rename. Lock a stable sibling
+// through the compare-and-replace operation. Deleting the lock file on
+// unlock would allow a second writer to acquire a different inode.
+fn lock_writer(path: &Path) -> io::Result<File> {
+    let mut name = std::ffi::OsString::from(".");
+    name.push(
+        path.file_name()
+            .ok_or_else(|| io::Error::other("无效状态路径"))?,
+    );
+    name.push(".cellweft-lock");
+    let lock = path.with_file_name(name);
+    match fs::symlink_metadata(&lock) {
+        Ok(meta) if !meta.is_file() || meta.len() != 0 => {
+            return Err(io::Error::other("无法使用状态文件锁"));
+        }
+        Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err),
+        _ => {}
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(lock)?;
+    file.try_lock()
+        .map_err(|_| io::Error::other("文件正被写入，请稍后重试"))?;
+    Ok(file)
 }
 
 impl Store {
@@ -69,6 +98,7 @@ impl Store {
         let mut file = NamedTempFile::new_in(parent)?;
         file.write_all(&bytes)?;
         file.as_file().sync_all()?;
+        let _guard = lock_writer(path)?;
         if inspect(path)? != self.expected {
             return Err(io::Error::other("文件已被其他程序修改，请先重新载入"));
         }
@@ -84,8 +114,10 @@ impl Store {
     pub fn handle(&mut self, s: &mut Session, signal: Signal) -> bool {
         match signal {
             Signal::Store(doc) => {
-                let result = self
-                    .write(&doc)
+                let result = s
+                    .check_document(&doc)
+                    .map_err(io::Error::other)
+                    .and_then(|()| self.write(&doc))
                     .and_then(|()| s.stored(doc).map_err(io::Error::other));
                 if let Err(e) = result {
                     s.notify(format!("保存失败。{e}"), true);
@@ -143,5 +175,28 @@ mod tests {
         save(&mut s, &mut store);
         assert!(s.dirty() && s.notice().error);
         assert_eq!(fs::read(&p).unwrap(), b"unrelated");
+    }
+
+    #[test]
+    fn contention_and_invalid_requests_leave_disk_unchanged() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut s = fixture();
+        let mut store = Store::open(path.clone(), &mut s);
+        save(&mut s, &mut store);
+        let bytes = fs::read(&path).unwrap();
+        let guard = lock_writer(&path).unwrap();
+        s.send(Action::Toggle).unwrap();
+        save(&mut s, &mut store);
+        assert!(s.dirty() && s.notice().error);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        drop(guard);
+        let mut forged = s.document();
+        forged.fields.clear();
+        store.handle(&mut s, Signal::Store(forged));
+        assert!(s.dirty() && s.notice().error);
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+        save(&mut s, &mut store);
+        assert!(!s.dirty());
     }
 }

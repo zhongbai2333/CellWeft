@@ -1,15 +1,12 @@
 import init, {Effect, cw_state, cw_send, cw_art, cw_step} from './cellweft.js';
-import {byId, detail, Fields, inComposition} from './fields.js';
+import {byId, detail, Fields, inComposition, setText} from './fields.js';
 import {Dialogs} from './dialogs.js';
 import {Grid} from './grid.js';
+import {watchViewport} from './touch.js';
 
 const button = name => document.querySelector('[data-op="' + name + '"]');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const narrow = matchMedia('(max-width: 800px)');
-
-function setText(node, value) {
-  if (node.textContent !== value) node.textContent = value;
-}
 
 function paintTheme(theme) {
   const style = document.documentElement.style;
@@ -27,13 +24,17 @@ function start() {
   let announced = -1;
   let timer, ticket, artTimer;
   let activeTheme;
-  const fields = new Fields(s.form.nodes, send);
+  const fields = new Fields(s.form.nodes, send, updateDirty);
   const dialogs = new Dialogs(send);
   const grid = new Grid(apply, toggle, render);
   document.title = s.title + ' · CellWeft';
   byId('title').textContent = s.title;
   byId('grid-title').textContent = s.title + ' · 字符视图';
   byId('subtitle').textContent = s.subtitle;
+  if (s.panel_title) {
+    for (const b of document.querySelectorAll('[data-op="panel"]')) b.hidden = false;
+    button('panel').textContent = s.panel_title;
+  }
   byId('count').textContent = String(s.form.nodes.length).padStart(2, '0');
   byId('boot').hidden = true;
   for (const id of ['main', 'header', 'footer']) byId(id).hidden = false;
@@ -50,6 +51,10 @@ function start() {
     if (invalidDraft()) return;
     grid.toggle(!grid.active);
     render();
+    const url = new URL(location.href);
+    if (grid.active) url.searchParams.set('view', 'grid');
+    else url.searchParams.delete('view');
+    history.replaceState(history.state, '', url);
     if (!grid.active) fields.focus(s.form.focus);
   }
 
@@ -119,11 +124,15 @@ function start() {
     }
   }
 
-  function feedback() {
+  function updateDirty() {
     const dirty = s.dirty || [...fields.pending.values()].some(Boolean);
     const mark = byId('dirty');
     setText(mark, dirty ? '● 未保存' : '✓ 无未保存修改');
     mark.classList.toggle('unsaved', dirty);
+  }
+
+  function feedback() {
+    updateDirty();
     if (s.notice.serial !== announced) {
       announced = s.notice.serial;
       const live = byId(s.notice.error ? 'error' : 'notice');
@@ -158,7 +167,7 @@ function start() {
       for (const op of ['art', 'motion']) {
         const enabled = s.preferences[op];
         button(op).setAttribute('aria-pressed', String(enabled));
-        button(op).querySelector('span').textContent = enabled ? '开启' : '关闭';
+        setText(button(op).querySelector('span'), enabled ? '开启' : '关闭');
       }
       byId('reduced').hidden = !reduced.matches;
       for (const op of ['undo', 'redo']) button(op).setAttribute('aria-disabled', String(!s['can_' + op]));
@@ -214,7 +223,9 @@ function start() {
   dialogs.editor.addEventListener('close', render);
   document.addEventListener('visibilitychange', render);
   for (const media of [reduced, narrow]) media.addEventListener('change', render);
+  watchViewport();
   render();
+  if (new URL(location.href).searchParams.get('view') === 'grid') toggle();
   document.body.dataset.ready = s.id;
 }
 

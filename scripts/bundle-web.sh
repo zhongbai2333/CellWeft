@@ -14,5 +14,5 @@ if [ -z "$version" ] || ! command -v wasm-bindgen >/dev/null || [ "$(wasm-bindge
     exit 1
 fi
 mkdir -p "$2"
-wasm-bindgen --target web --no-typescript --out-dir "$2" --out-name cellweft "$1"
+wasm-bindgen --target web --no-typescript --remove-name-section --remove-producers-section --out-dir "$2" --out-name cellweft "$1"
 cp "$root"/web/*.js "$root"/web/*.css "$root"/web/index.html "$2/"

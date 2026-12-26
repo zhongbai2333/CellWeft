@@ -29,11 +29,14 @@
         <h1 id="title"></h1>
         <p id="subtitle"></p>
       </div>
-      <button class="search" data-op="palette" aria-keyshortcuts="/">
-        <svg viewBox="0 0 20 20" class="lens" aria-hidden="true">
-          <circle cx="8" cy="8" r="5.7"/><path d="M12 12l6 6"/>
-        </svg>查找设置与命令 <kbd>/</kbd>
-      </button>
+      <div class="tools">
+        <button class="search" data-op="palette" aria-keyshortcuts="/">
+          <svg viewBox="0 0 20 20" class="lens" aria-hidden="true">
+            <circle cx="8" cy="8" r="5.7"/><path d="M12 12l6 6"/>
+          </svg>查找设置与命令 <kbd>/</kbd>
+        </button>
+        <button data-op="panel" hidden></button>
+      </div>
     </div>
     <div class="panels">
       <section aria-labelledby="fields-title" class="panel">
@@ -70,6 +73,17 @@
     <h1 class="sr" id="grid-title"></h1>
     <div id="grid" role="group" tabindex="0" aria-label="字符操作区。方向键选择和调整，回车编辑，Esc 返回表单，Tab 离开。">
       <div id="cells" aria-hidden="true"></div>
+    </div>
+    <div id="touch-pad" role="group" aria-label="字符视图触控操作">
+      <button data-key="ArrowUp" aria-label="上一项">↑</button>
+      <button data-key="ArrowDown" aria-label="下一项">↓</button>
+      <div class="touch-center">
+        <button data-key="ArrowLeft" hidden>−</button>
+        <button data-key="Enter" hidden>确认</button>
+        <button data-key="ArrowRight" hidden>+</button>
+      </div>
+      <button data-op="palette" aria-label="查找设置与命令">查找</button>
+      <button data-op="panel" hidden>预览</button>
     </div>
     <p id="grid-describe" class="sr" role="status" aria-atomic="true"></p>
   </div>

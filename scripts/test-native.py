@@ -58,6 +58,31 @@ def transcript(settings, profile, directory):
     print("passed pipe fallback, validation, command palette, read-only fields, cancel, save, conflict")
 
 
+def progress_while_reading(profile):
+    # Feed commands more often than the worker tick. A scheduler which resets
+    # its entire timeout on every input would never finish this task.
+    with tempfile.TemporaryFile() as log, subprocess.Popen(
+        [profile, "--memory", "--linear"], stdin=subprocess.PIPE, stdout=log,
+        encoding="utf-8",
+    ) as proc:
+        try:
+            proc.stdin.write("set 云\ngo alias\nset guest\nsave\ngo check\nrun\n")
+            deadline = time.monotonic() + 2.1
+            while time.monotonic() < deadline:
+                proc.stdin.write("status\n")
+                proc.stdin.flush()
+                time.sleep(.035)
+            proc.communicate("q\n", timeout=5)
+            assert proc.returncode == 0
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+        log.seek(0)
+        text = log.read().decode("utf-8")
+        assert "guest 是保留名称" in text and "已退出" in text and "\x1b" not in text, text
+    print("passed linear progress under continuous status requests")
+
+
 def wait_until(condition, detail, seconds=5):
     deadline = time.monotonic() + seconds
     while not condition():
@@ -66,7 +91,7 @@ def wait_until(condition, detail, seconds=5):
         time.sleep(0.02)
 
 
-def terminal(binary, path, interact):
+def terminal(binary, path, interact, touch=False):
     import errno
     import fcntl
     import select
@@ -96,7 +121,8 @@ def terminal(binary, path, interact):
     test "$before" = "$after" || exit 92
     """
     proc = subprocess.Popen(
-        ["/bin/sh", "-c", supervise, "cw-test", binary, "--state", path, "--no-motion"],
+        ["/bin/sh", "-c", supervise, "cw-test", binary, "--state", path, "--no-motion",
+         "--touch" if touch else "--no-touch"],
         stdin=slave, stdout=slave,
         stderr=slave, preexec_fn=tty, env={**os.environ, "TERM": "xterm-256color"}
     )
@@ -207,6 +233,23 @@ def interactive(settings, directory):
     assert read(mousefile)["fields"]["indent"] == 3, read(mousefile)
     print("passed PTY mouse and state persistence")
 
+    def touch(send, resize, expect):
+        # Start on +, drag upward. The gesture should move focus to bold
+        # without incrementing indent. Tap the bottom switch and save keys.
+        send("\x1b[<0;76;8M")
+        send("\x1b[<32;76;5M")
+        send("\x1b[<0;76;5m")
+        for x in [40, 70]:
+            send(f"\x1b[<0;{x};23M")
+            send(f"\x1b[<0;{x};23m")
+        send("q")
+
+    touchfile = directory / "touch.json"
+    terminal(settings, touchfile, touch, touch=True)
+    touched = read(touchfile)["fields"]
+    assert touched["indent"] == 2 and not touched["bold"], touched
+    print("passed PTY touch gestures, soft control keys and slide-off protection")
+
 
 def main():
     parser = argparse.ArgumentParser()
@@ -216,6 +259,7 @@ def main():
     settings, profile = [args.bin_dir / ("cellweft-" + name + suffix) for name in ("settings", "profile")]
     with tempfile.TemporaryDirectory(prefix="cellweft-") as directory:
         transcript(settings, profile, Path(directory))
+        progress_while_reading(profile)
         if os.name == "posix":
             interactive(settings, Path(directory))
 

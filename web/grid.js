@@ -1,7 +1,8 @@
 import {byId, inComposition} from './fields.js';
 import {cw_key, cw_paint, cw_detach, cw_click} from './cellweft.js';
+import {TouchPad} from './touch.js';
 
-const keys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', '-', '+', '?', '/', 'x', 'F2']);
+const keys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', '-', '+', '?', '/', 'x', 'v', 'F2']);
 
 // An opt-in view of the *same* session. Tabs, browser shortcuts and composing
 // input stay with the browser. Only the grid's own keys enter the Rust adapter.
@@ -15,6 +16,7 @@ export class Grid {
 
   constructor(apply, toggle, refresh) {
     byId('view').onclick = toggle;
+    this.touch = new TouchPad(this.cells, key => apply(cw_key(key)));
     this.area.addEventListener('keydown', e => {
       if (inComposition(e) || e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.key === 'Escape') {
@@ -27,6 +29,7 @@ export class Grid {
       }
     });
     this.cells.addEventListener('click', e => {
+      if (this.touch.ignoreClick(e)) return;
       const line = this.cells.querySelector('pre');
       if (!line || !this.generation || this.pending) return;
       const r = line.getBoundingClientRect();
@@ -77,7 +80,8 @@ export class Grid {
       this.size = size;
     }
     if (!width || !height) return;
-    this.generation = cw_paint(phase);
+    this.generation = cw_paint(phase, byId('touch-pad').getClientRects().length > 0);
+    this.touch.update(current);
     const line = this.cells.querySelector('pre');
     if (line) {
       // Every physical cell has a span. Double-width glyphs consume two spans.

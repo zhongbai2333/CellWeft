@@ -2,35 +2,27 @@
 use crate::{
     Action, Art, Change, Control, Dialog, DialogKind, Entry, Field, Form, Handler, Job,
     Preferences, Progress, Reject, Response, Snapshot, THEMES, Theme, Ticket, Update, Value,
-    Values,
+    Values, dialog::Decision,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, VecDeque};
 
 /// A user request. Only these public intents can cross the browser boundary.
 /// In particular a client cannot bypass a discard dialog with a "confirmed" flag.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Intent {
-    Field {
-        id: Option<String>,
-        action: Action,
-    },
+    Field { id: Option<String>, action: Action },
     Save,
     Discard,
     Quit,
     Back,
     Help,
+    Panel,
     Palette,
-    Filter {
-        query: String,
-    },
-    Pick {
-        index: usize,
-    },
-    Select {
-        id: String,
-    },
+    Filter { query: String },
+    Pick { index: usize },
+    Select { id: String },
     Undo,
     Redo,
     CycleTheme,
@@ -38,10 +30,6 @@ pub enum Intent {
     Art,
     CancelTask,
     Retry,
-    #[serde(skip)]
-    ConfirmDiscard,
-    #[serde(skip)]
-    ConfirmQuit,
 }
 
 impl From<Action> for Intent {
@@ -84,6 +72,11 @@ pub struct Notice {
 pub type Errors = BTreeMap<String, String>;
 type Validator = Box<dyn Fn(&Values) -> Errors>;
 
+struct Panel {
+    title: String,
+    render: Box<dyn Fn(&Values) -> String>,
+}
+
 /// All serialized properties are read-only observations. Recreate this view
 /// after dispatch, never use it to write state back wholesale.
 #[derive(Serialize)]
@@ -91,6 +84,7 @@ pub struct Screen<'a> {
     pub id: &'a str,
     pub title: &'a str,
     pub subtitle: &'a str,
+    pub panel_title: Option<&'a str>,
     pub form: Snapshot<'a>,
     pub dirty: bool,
     pub modified: Vec<&'a str>,
@@ -117,12 +111,14 @@ pub struct Session {
     id: String,
     title: String,
     subtitle: String,
+    panel: Option<Panel>,
     form: Form,
     validator: Validator,
     handler: Handler,
     prefs: Preferences,
     themes: &'static [Theme],
     art: Art,
+    defaults: Values,
     baseline: Document,
     errors: Errors,
     undo: VecDeque<Edit>,
@@ -158,12 +154,14 @@ impl Session {
             id: id.into(),
             title: title.into(),
             subtitle: String::new(),
+            panel: None,
             form,
             validator: Box::new(|_| Errors::new()),
             handler: Box::new(|id, _| Response::Message(format!("已执行 {id}"))),
             prefs,
             themes: THEMES,
             art: Art { frames: &[] },
+            defaults: baseline.fields.clone(),
             baseline,
             errors: Errors::new(),
             undo: VecDeque::new(),
@@ -181,8 +179,25 @@ impl Session {
         })
     }
     pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
-        self.subtitle = subtitle.into();
+        self.subtitle = subtitle.into().replace(char::is_control, " ");
         self
+    }
+    /// Register a read-only text panel. The callback runs on demand on a
+    /// snapshot of the current draft. It must be fast and side-effect free.
+    pub fn panel(mut self, title: &str, render: impl Fn(&Values) -> String + 'static) -> Self {
+        let title = title.replace(char::is_control, " ");
+        self.panel = Some(Panel {
+            title: if title.trim().is_empty() {
+                "预览".into()
+            } else {
+                title
+            },
+            render: Box::new(render),
+        });
+        self
+    }
+    pub fn panel_title(&self) -> Option<&str> {
+        self.panel.as_ref().map(|p| p.title.as_str())
     }
     pub fn validate_with(mut self, f: impl Fn(&Values) -> Errors + 'static) -> Self {
         self.validator = Box::new(f);
@@ -255,6 +270,7 @@ impl Session {
             id: &self.id,
             title: &self.title,
             subtitle: &self.subtitle,
+            panel_title: self.panel_title(),
             form: self.form.snapshot(),
             dirty: self.dirty(),
             errors: &self.errors,
@@ -299,7 +315,7 @@ impl Session {
             return Err(Reject::InvalidField);
         }
         let mut next = self.form.clone();
-        next.merge(&self.baseline.fields)?;
+        next.merge(&self.defaults)?;
         next.merge(&doc.fields)?;
         if !(self.validator)(&next.values()).is_empty() {
             return Err(Reject::InvalidField);
@@ -320,8 +336,8 @@ impl Session {
         self.retry = None;
     }
 
-    /// Only the storage host can acknowledge success. A later edit remains dirty.
-    pub fn stored(&mut self, doc: Document) -> Result<(), Reject> {
+    /// Check a complete outgoing document before any storage side effects.
+    pub fn check_document(&self, doc: &Document) -> Result<(), Reject> {
         if doc.application != self.id
             || doc.schema != 1
             || doc.preferences.theme >= self.themes.len()
@@ -333,6 +349,12 @@ impl Session {
         if check.values() != doc.fields || !(self.validator)(&doc.fields).is_empty() {
             return Err(Reject::InvalidField);
         }
+        Ok(())
+    }
+
+    /// Only the storage host can acknowledge success. A later edit remains dirty.
+    pub fn stored(&mut self, doc: Document) -> Result<(), Reject> {
+        self.check_document(&doc)?;
         self.baseline = doc;
         self.notify(
             if self.dirty() {
@@ -389,20 +411,44 @@ impl Session {
                 .items
                 .get(chosen)
                 .ok_or(Reject::NoFocus)?
-                .intent
+                .decision
                 .clone();
             self.dialog = None;
-            return self.route(next);
+            return match next {
+                Decision::Send(intent) => self.route(intent),
+                Decision::Quit => {
+                    self.job = None;
+                    Ok(Signal::Exit)
+                }
+                Decision::Discard => {
+                    self.form.merge(&self.baseline.fields)?;
+                    self.prefs = self.baseline.preferences.clone();
+                    self.clear_transient();
+                    self.notify("已恢复上次保存的内容", false);
+                    Ok(Signal::None)
+                }
+            };
         }
         match intent {
             Field { id, action } => return self.field(id.as_deref(), action),
             Palette => self.open_palette(),
+            Panel => {
+                let panel = self.panel.as_ref().ok_or(Reject::Unsupported)?;
+                let body = (panel.render)(&self.form.values())
+                    .replace(|c: char| c != '\n' && c.is_control(), " ");
+                self.dialog = Some(Dialog::new(
+                    DialogKind::Panel,
+                    &panel.title,
+                    body,
+                    vec![Entry::new("返回", "Esc", Back)],
+                ));
+            }
             Select { id } => self.open_choice(&id)?,
             Help => {
                 self.dialog = Some(Dialog::new(
                     DialogKind::Help,
                     "操作帮助",
-                    "方向键移动和调整，空格切换。回车编辑或确认，Esc 返回。按 / 查找字段或命令。保存前可以撤销修改。",
+                    "按 / 查找字段或命令。方向键移动和调整，空格切换，回车编辑或确认，Esc 返回。\nCtrl+S 保存，Ctrl+Z 撤销，Ctrl+Y 重做。编辑时 Ctrl+A 全选，Shift 加方向键选择文字。\nF2 切换主题。任务运行时按 x 取消，失败后在命令面板中重试。",
                     vec![Entry::new("返回", "Esc", Back)],
                 ))
             }
@@ -435,32 +481,17 @@ impl Session {
                         body,
                         vec![
                             Entry::new("继续编辑", "Esc", Back),
-                            Entry::new(
-                                if quit {
-                                    "放弃并退出"
-                                } else {
-                                    "放弃修改"
-                                },
-                                "",
-                                if quit { ConfirmQuit } else { ConfirmDiscard },
-                            ),
+                            Entry::confirmation(quit),
                         ],
                     ));
                 }
             }
-            ConfirmQuit => {
-                self.job = None;
-                return Ok(Signal::Exit);
-            }
-            ConfirmDiscard => {
-                self.form.merge(&self.baseline.fields)?;
-                self.prefs = self.baseline.preferences.clone();
-                self.clear_transient();
-                self.notify("已恢复上次保存的内容", false);
-            }
             Save => {
                 let doc = self.document();
                 self.errors = (self.validator)(&doc.fields);
+                for value in self.errors.values_mut() {
+                    *value = value.replace(char::is_control, " ");
+                }
                 if self.errors.is_empty() {
                     return Ok(Signal::Store(doc));
                 }
@@ -531,6 +562,11 @@ impl Session {
         let Some(f) = self.form.get(target) else {
             return Err(Reject::Missing);
         };
+        if matches!(f.control, Control::Choice { .. }) && action == Action::Activate {
+            let id = f.id.clone();
+            self.open_choice(&id)?;
+            return Ok(Signal::None);
+        }
         if matches!(f.control, Control::Button) && action == Action::Activate && self.job.is_some()
         {
             return Err(Reject::Busy);
@@ -553,6 +589,7 @@ impl Session {
                 if self.notice.error {
                     self.notify("正在修改", false);
                 }
+                self.invalidate_task();
             }
             Change::Edit => return Ok(Signal::BeginEdit),
             Change::Invoked => {
@@ -562,6 +599,7 @@ impl Session {
                 match result {
                     Response::Message(text) => self.notify(text, false),
                     Response::Task { name, work } => {
+                        let name = name.replace(char::is_control, " ");
                         self.serial = self.serial.checked_add(1).ok_or(Reject::Limit)?;
                         self.notify(format!("已开始 · {name}"), false);
                         self.job = Some(Job {
@@ -608,7 +646,17 @@ impl Session {
             self.redo.push(self.undo.pop_back().unwrap());
             self.notify("已撤销", false)
         }
+        self.invalidate_task();
         Ok(())
+    }
+
+    // Work always receives a value snapshot. A later edit, undo or redo
+    // makes the result obsolete, but the source can be run with new values.
+    fn invalidate_task(&mut self) {
+        if let Some(job) = self.job.take() {
+            self.retry = Some(job.source);
+            self.notify("输入已变化，旧任务已取消，可按新内容重试", false);
+        }
     }
     pub fn advance(&mut self, ticket: Ticket) -> Result<(), Reject> {
         let job = self
@@ -617,7 +665,11 @@ impl Session {
             .filter(|job| job.info.ticket == ticket)
             .ok_or(Reject::Stale)?;
         let update = (job.work)();
-        self.report(ticket, update)
+        if let Err(error) = self.report(ticket, update) {
+            // A broken producer must not leave any of the hosts spinning.
+            self.report(ticket, Update::Failed(error.message().into()))?;
+        }
+        Ok(())
     }
     /// Late updates are silently discarded, including after cancellation.
     pub fn report(&mut self, ticket: Ticket, update: Update) -> Result<(), Reject> {
@@ -709,6 +761,9 @@ impl Session {
             ),
             Entry::new("操作帮助", "help", Intent::Help),
         ]);
+        if let Some(title) = self.panel_title() {
+            items.push(Entry::new(title, "view", Intent::Panel));
+        }
         if self.job.is_some() {
             items.push(Entry::new("取消任务", "cancel", Intent::CancelTask));
         }

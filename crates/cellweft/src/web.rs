@@ -154,13 +154,7 @@ pub fn cw_send(request: &str) -> Effect {
 #[wasm_bindgen]
 pub fn cw_step(ticket: u32) {
     with(|app| {
-        if let Err(err) = app.s.advance(ticket)
-            && err != Reject::Stale
-        {
-            let _ = app
-                .s
-                .report(ticket, crate::Update::Failed(err.message().into()));
-        }
+        let _ = app.s.advance(ticket);
     });
 }
 
@@ -178,8 +172,9 @@ pub fn cw_detach() {
 }
 
 #[wasm_bindgen]
-pub fn cw_paint(phase: usize) -> Result<u32, JsValue> {
+pub fn cw_paint(phase: usize, touch_hints: bool) -> Result<u32, JsValue> {
     with(|app| {
+        app.grid.set_touch_hints(touch_hints);
         if app.terminal.is_none() {
             let mut backend = DomBackend::new_by_id("cells").map_err(|e| e.to_string())?;
             // DomBackend::size estimates the whole browser window. Its actual
@@ -216,7 +211,7 @@ pub fn cw_key(name: &str) -> Effect {
         "ArrowRight" => Key::Move(Motion::Right, false),
         "Enter" => Key::Enter,
         "F2" => Key::F2,
-        " " | "-" | "+" | "?" | "/" | "x" => Key::Char(name.chars().next().unwrap()),
+        " " | "-" | "+" | "?" | "/" | "x" | "v" => Key::Char(name.chars().next().unwrap()),
         _ => return Effect::Rejected,
     };
     with(|app| {

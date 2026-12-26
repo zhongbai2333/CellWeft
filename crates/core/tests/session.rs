@@ -163,6 +163,52 @@ fn no_wire_bypass_for_confirmations() {
 }
 
 #[test]
+fn task_snapshot_expires_on_change_but_not_on_focus_or_theme() {
+    let mut s = fixture();
+    s.send(Intent::on("count", Action::Increase)).unwrap();
+    for edit in [
+        Intent::Undo,
+        Intent::Redo,
+        Intent::on("count", Action::Decrease),
+    ] {
+        s.send(Intent::on("job", Action::Activate)).unwrap();
+        let t = s.progress().unwrap().ticket;
+        s.send(Intent::CycleTheme).unwrap();
+        s.send(Action::Previous).unwrap();
+        s.advance(t).unwrap();
+        s.send(edit).unwrap();
+        assert!(s.progress().is_none());
+        assert_eq!(s.report(t, Update::Done("late".into())), Err(Reject::Stale));
+        assert!(s.screen(0).can_retry);
+        s.send(Intent::Retry).unwrap();
+        assert!(s.progress().unwrap().ticket > t);
+        s.send(Intent::CancelTask).unwrap();
+    }
+}
+
+#[test]
+fn invalid_worker_progress_terminates_instead_of_spinning() {
+    let mut s = fixture().on_button(|_, _| Response::task("bad", || Update::Progress(150)));
+    s.send(Intent::on("job", Action::Activate)).unwrap();
+    let t = s.progress().unwrap().ticket;
+    s.advance(t).unwrap();
+    assert!(s.progress().is_none());
+    assert!(s.screen(0).can_retry && s.notice().error);
+}
+
+#[test]
+fn missing_values_are_initialized_from_factory_defaults_on_each_load() {
+    let mut s = fixture();
+    let mut doc = s.document();
+    doc.fields.insert("count".into(), Value::Number(2));
+    s.load(doc.clone()).unwrap();
+    doc.fields.remove("count");
+    s.load(doc).unwrap();
+    assert_eq!(s.form().values()["count"], Value::Number(0));
+    assert!(!s.dirty());
+}
+
+#[test]
 fn repeated_actions_keep_all_invariants() {
     let mut seed = 23_u32;
     let mut s = fixture();

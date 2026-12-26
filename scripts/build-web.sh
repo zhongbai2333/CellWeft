@@ -6,9 +6,9 @@ CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --locked --target wasm32-
 export_dir="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release"
 bundle_example() {
     scripts/bundle-web.sh "$export_dir/cellweft-$1.wasm" "$2"
-    sed "s|<!-- examples -->|<a href=\"$3\">$4 <span aria-hidden=\"true\">↗</span></a>|" \
+    sed "s|<!-- examples -->|<a href=\"$3\" aria-label=\"$4\"><span aria-hidden=\"true\" class=\"destination\">$4 <span class=\"jump\">↗</span></span></a>|" \
         web/index.html > "$2/index.html"
 }
 bundle_example settings target/site ./profile/ 个人资料
 bundle_example profile target/site/profile ../ 阅读样式
-echo "Preview: python3 -m http.server 8080 --bind 127.0.0.1 --directory target/site"
+echo "Preview with python3 scripts/preview.py"

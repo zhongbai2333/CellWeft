@@ -35,6 +35,7 @@ fn default_file(id: &str) -> io::Result<PathBuf> {
 pub fn run(mut s: Session) -> io::Result<()> {
     let mut args = env::args_os().skip(1);
     let mut text = false;
+    let mut touch = env::var_os("TERMUX_VERSION").is_some();
     let mut memory = false;
     let mut snapshot = false;
     let mut path = None;
@@ -42,6 +43,8 @@ pub fn run(mut s: Session) -> io::Result<()> {
     while let Some(arg) = args.next() {
         match arg.to_str() {
             Some("--linear" | "--accessible") => text = true,
+            Some("--touch") => touch = true,
+            Some("--no-touch") => touch = false,
             Some("--memory") => memory = true,
             Some("--no-motion") => no_motion = true,
             Some("--snapshot") => snapshot = true,
@@ -53,7 +56,7 @@ pub fn run(mut s: Session) -> io::Result<()> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "{} · CellWeft\n--linear / --accessible  逐行读写\n--no-motion  关闭动画\n--memory  不读写磁盘\n--state PATH  指定状态文件\n--snapshot  打印语义快照后退出\n方向键和 Tab 导航，回车编辑，/ 查找，F6 转线性模式，q 退出。",
+                    "{} · CellWeft\n--linear / --accessible  逐行读写\n--touch / --no-touch  触摸操作栏和滑动选项\n--no-motion  关闭动画\n--memory  不读写磁盘\n--state PATH  指定状态文件\n--snapshot  打印语义快照后退出\n方向键和 Tab 导航，回车编辑，/ 查找，F6 转线性模式，q 退出。",
                     s.title()
                 );
                 return Ok(());
@@ -83,7 +86,7 @@ pub fn run(mut s: Session) -> io::Result<()> {
     if text
         || !io::stdin().is_terminal()
         || !io::stdout().is_terminal()
-        || terminal(&mut s, &mut store, no_motion)?
+        || terminal(&mut s, &mut store, no_motion, touch)?
     {
         linear::run(&mut s, &mut store)?;
     }
@@ -177,11 +180,51 @@ fn key(event: KeyEvent) -> Option<Key> {
     })
 }
 
-fn terminal(s: &mut Session, store: &mut Store, no_motion: bool) -> io::Result<bool> {
+// Mouse capture can send hundreds of motion reports per second. Keep them
+// out of the paint loop without delaying active jobs or the next art frame.
+fn next_event(grid: &mut Grid, touch: bool, wait: Option<Duration>) -> io::Result<Option<Event>> {
+    let start = Instant::now();
+    loop {
+        if let Some(limit) = wait {
+            let left = limit.saturating_sub(start.elapsed());
+            if left.is_zero() || !event::poll(left)? {
+                return Ok(None);
+            }
+        }
+        let event = event::read()?;
+        match event {
+            Event::Mouse(m) => match m.kind {
+                MouseEventKind::Down(MouseButton::Left) if touch => {
+                    grid.touch_start(m.column, m.row);
+                }
+                MouseEventKind::Drag(MouseButton::Left) if touch => {
+                    grid.touch_move(m.column, m.row);
+                }
+                MouseEventKind::Up(MouseButton::Left) if touch => return Ok(Some(event)),
+                MouseEventKind::ScrollUp
+                | MouseEventKind::ScrollDown
+                | MouseEventKind::Down(MouseButton::Left) => return Ok(Some(event)),
+                _ => {}
+            },
+            Event::Key(k) if k.kind == KeyEventKind::Release => {}
+            Event::FocusLost => {
+                grid.invalidate();
+                return Ok(Some(event));
+            }
+            _ => return Ok(Some(event)),
+        }
+    }
+}
+
+fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) -> io::Result<bool> {
     let _restore = Restore;
     let mut term = ratatui::try_init()?;
     execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
-    let mut grid = Grid::default();
+    let mut grid = if touch {
+        Grid::touch()
+    } else {
+        Grid::default()
+    };
     let mut input = Input::default();
     let mut clipboard = Clipboard::default();
     let mut phase: usize = 0;
@@ -208,18 +251,16 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool) -> io::Result<b
         }
         term.draw(|f| grid.draw(f, s, &input, if animate { phase } else { 0 }))?;
         let wait = if s.progress().is_some() {
-            Some(Duration::from_millis(90))
+            Some(Duration::from_millis(90).saturating_sub(tick.elapsed()))
         } else if animate {
-            Some(Duration::from_secs(1))
+            Some(Duration::from_secs(1).saturating_sub(animation.elapsed()))
         } else {
             None
         };
-        if let Some(wait) = wait
-            && !event::poll(wait)?
-        {
+        let Some(event) = next_event(&mut grid, touch, wait)? else {
             continue;
-        }
-        let result = match event::read()? {
+        };
+        let result = match event {
             Event::Resize(..) => {
                 grid.invalidate();
                 continue;
@@ -236,7 +277,7 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool) -> io::Result<b
             Event::Key(k) => {
                 let Some(key) = key(k) else { continue };
                 match clipboard.translate(key, &input) {
-                    Ok(k) => input.key(s, k),
+                    Ok(k) => grid.key(s, &mut input, k),
                     Err(e) => {
                         s.notify(e, true);
                         continue;
@@ -245,8 +286,11 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool) -> io::Result<b
             }
             Event::Paste(data) => input.key(s, Key::Paste(data)),
             Event::Mouse(m) => match m.kind {
-                MouseEventKind::ScrollUp => input.key(s, Key::Up),
-                MouseEventKind::ScrollDown => input.key(s, Key::Down),
+                MouseEventKind::Up(MouseButton::Left) if touch => {
+                    grid.touch_end(m.column, m.row, s, &mut input)
+                }
+                MouseEventKind::ScrollUp => grid.key(s, &mut input, Key::Up),
+                MouseEventKind::ScrollDown => grid.key(s, &mut input, Key::Down),
                 MouseEventKind::Down(MouseButton::Left) => {
                     grid.click(grid.generation(), m.column, m.row, s, &mut input)
                 }

@@ -59,7 +59,7 @@ async function pageFor(browser, url, options = {}) {
   const focus = () => page.evaluate(() => document.activeElement.id || document.activeElement.dataset.op);
   const state = () => page.evaluate(async () => JSON.parse((await import('./cellweft.js')).cw_state(0)));
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('cellweft.' + document.body.dataset.ready + '.v1')));
-  const op = name => page.locator('[data-op="' + name + '"]');
+  const op = name => page.locator('[data-op="' + name + '"]' + ":visible");
   const field = name => page.locator('#field-' + name);
   const key = key => page.keyboard.press(key);
   const notify = message => page.waitForFunction(

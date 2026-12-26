@@ -3,6 +3,16 @@
 export const byId = id => document.getElementById(id);
 export const action = (id, type, value) => ({op: 'field', id, action: {type, value}});
 
+export function setText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function markDisabled(button, flag) {
+  if (button.getAttribute('aria-disabled') !== String(flag)) {
+    button.setAttribute('aria-disabled', String(flag));
+  }
+}
+
 export function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -39,8 +49,9 @@ export class Fields {
   rows = new Map();
   pending = new Map();
 
-  constructor(nodes, send) {
+  constructor(nodes, send, onDraftChange) {
     this.send = send;
+    this.onDraftChange = onDraftChange;
     for (const [i, node] of nodes.entries()) {
       const row = this.create(node, i);
       this.rows.set(node.id, row);
@@ -81,7 +92,9 @@ export class Fields {
       control.addEventListener('change', () => dispatch('set', control.value));
     } else if (c.kind === 'button') {
       control = element('button', 'run', '执行');
-      control.addEventListener('click', () => dispatch('activate'));
+      control.addEventListener('click', () => {
+        if (control.getAttribute('aria-disabled') !== 'true') dispatch('activate');
+      });
       control.setAttribute('aria-label', label + ' · 执行');
     } else if (c.kind === 'switch') {
       control = element('input');
@@ -104,7 +117,9 @@ export class Fields {
         const step = (name, symbol, type) => {
           const b = element('button', 'step', symbol);
           b.setAttribute('aria-label', name + label);
-          b.addEventListener('click', () => dispatch(type));
+          b.addEventListener('click', () => {
+            if (b.getAttribute('aria-disabled') !== 'true') dispatch(type);
+          });
           return b;
         };
         row.prev = step('减少', '−', 'decrease');
@@ -117,12 +132,15 @@ export class Fields {
           return;
         }
         // Keep the user's rejected input intact until it is corrected or reset.
+        const correcting = this.pending.get(id);
         this.pending.set(id, '');
         const accepted = dispatch('set', c.kind === 'stepper' ? control.valueAsNumber : text);
         if (accepted) {
           this.pending.delete(id);
           row.restore.hidden = true;
-          row.current = text;
+          if (correcting && !this.pending.size && byId('error').textContent.startsWith(correcting)) {
+            byId('error').textContent = '';
+          }
         } else {
           this.invalid(id, row, byId('error').textContent || '请检查输入内容');
         }
@@ -155,18 +173,23 @@ export class Fields {
       if (!disabled && !container.classList.contains('current')) dispatch('focus');
     });
     container.addEventListener('click', event => {
-      if (!disabled && !box.contains(event.target) && ![title, restore].includes(event.target)) control.focus();
+      if (disabled || [title, restore, control].includes(event.target)) return;
+      if (c.kind === 'switch' && !read_only && window.getSelection()?.isCollapsed) {
+        control.focus({preventScroll: true});
+        control.click();
+      } else if (!box.contains(event.target)) control.focus();
     });
     return row;
   }
 
   invalid(id, row, message) {
     this.pending.set(id, message);
-    row.err.textContent = message;
+    setText(row.err, message);
     row.control.setAttribute('aria-invalid', 'true');
     row.restore.hidden = false;
     row.container.classList.add('invalid');
-    byId('error').textContent = message;
+    setText(byId('error'), message);
+    this.onDraftChange();
   }
 
   reset(id) {
@@ -175,6 +198,7 @@ export class Fields {
     row.restore.hidden = true;
     row.control.value = row.current;
     this.send(action(id, 'focus'));
+    if (!this.pending.size) byId('error').textContent = '';
     row.control.focus();
   }
 
@@ -184,6 +208,7 @@ export class Fields {
   }
 
   update(s) {
+    const modified = new Set(s.modified);
     for (const node of s.form.nodes) {
       const {id, control: c} = node;
       const row = this.rows.get(id);
@@ -191,19 +216,22 @@ export class Fields {
       const error = this.pending.get(id) || (Object.hasOwn(s.errors, id) ? s.errors[id] : '');
       container.classList.toggle('current', node.focused);
       container.classList.toggle('invalid', Boolean(error));
-      row.err.textContent = error;
-      if (error) control.setAttribute('aria-invalid', 'true');
-      else control.removeAttribute('aria-invalid');
-      row.edited.hidden = !s.modified.includes(id);
-      row.edited.textContent = row.edited.hidden ? '' : '已修改';
-      row.restore.hidden = !this.pending.get(id);
+      setText(row.err, error);
+      if (error && !control.hasAttribute('aria-invalid')) control.setAttribute('aria-invalid', 'true');
+      if (!error && control.hasAttribute('aria-invalid')) control.removeAttribute('aria-invalid');
+      // Hidden aria-describedby targets may still contribute to the name.
+      const changed = modified.has(id);
+      if (row.edited.hidden === changed) row.edited.hidden = !changed;
+      setText(row.edited, changed ? '已修改' : '');
+      const invalid = Boolean(this.pending.get(id));
+      if (row.restore.hidden === invalid) row.restore.hidden = !invalid;
       if (node.read_only && c.kind !== 'stepper') {
-        control.value = node.display;
+        if (control.value !== node.display) control.value = node.display;
       } else if (c.kind === 'switch') {
-        control.checked = c.value;
-        row.switchText.textContent = node.display;
+        if (control.checked !== c.value) control.checked = c.value;
+        setText(row.switchText, node.display);
       } else if (c.kind === 'button') {
-        control.setAttribute('aria-disabled', String(node.disabled || Boolean(s.task)));
+        markDisabled(control, node.disabled || Boolean(s.task));
       } else {
         row.current = String(c.value);
         if (!this.pending.has(id) && !composing.has(control) && control.value !== row.current) {
@@ -212,9 +240,9 @@ export class Fields {
       }
       if (row.prev) {
         // Keep buttons focusable at a limit to avoid losing the current tab stop.
-        row.prev.disabled = row.next.disabled = node.disabled;
-        row.prev.setAttribute('aria-disabled', String(!node.actions.includes('decrease')));
-        row.next.setAttribute('aria-disabled', String(!node.actions.includes('increase')));
+        if (row.prev.disabled !== node.disabled) row.prev.disabled = row.next.disabled = node.disabled;
+        markDisabled(row.prev, !node.actions.includes('decrease'));
+        markDisabled(row.next, !node.actions.includes('increase'));
       }
     }
   }

@@ -32,9 +32,8 @@ async function input(browser, url, engine) {
   }
   await atWidth(page, 390, 338);
   assert.equal(await focus(), 'field-name');
-  await field('name').scrollIntoViewIfNeeded();
   const bounds = await field('name').boundingBox();
-  assert(bounds.y >= 0 && bounds.y + bounds.height <= 338);
+  assert(bounds.y >= 0 && bounds.y + bounds.height <= 338 - 50, JSON.stringify(bounds));
   await atWidth(page, 390, 788);
   await op('palette').tap();
   await page.locator('#query').evaluate(input => {

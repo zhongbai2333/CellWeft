@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""Render the workspace dependency inventory from committed lockfiles."""
+import argparse
+import json
+from pathlib import Path
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+OUTPUT = ROOT / "docs/DEPENDENCIES.md"
+
+
+def render():
+    info = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"], cwd=ROOT)
+    packages = [p for p in json.loads(info)["packages"] if p["source"] is not None]
+    lines = [
+        "# 第三方依赖清单",
+        "",
+        "本页由 `python3 scripts/dependencies.py` 读取工作区锁文件生成。使用 `--check` 检查漂移。",
+        "保留依赖作者填写的许可表达式。清单涵盖可选功能、各目标平台和开发工具，具体产物按构建目标裁剪。",
+        "CellWeft 自身的许可证待项目所有者决定。公开分发前还需要核对所选许可和随包声明。",
+        "",
+        f"## Rust 依赖（{len(packages)} 项）",
+        "",
+        "| 包 | 版本 | 声明的许可 |",
+        "|---|---|---|",
+    ]
+    for pkg in sorted(packages, key=lambda p: (p["name"], p["version"])):
+        name, version = pkg["name"], pkg["version"]
+        license_id = pkg["license"] or "待核对"
+        lines.append(f"| [{name}](https://crates.io/crates/{name}/{version}) | {version} | `{license_id}` |")
+    browser = json.loads((ROOT / "scripts/package-lock.json").read_text(encoding="utf-8"))
+    lines.extend([
+        "", "## 浏览器测试工具", "",
+        "下列依赖仅用于本地验收。静态站点只引入项目自己的页面资源与 wasm-bindgen 生成的绑定。",
+        "", "| 包 | 版本 | 声明的许可 |", "|---|---|---|",
+    ])
+    for location, pkg in sorted(browser["packages"].items()):
+        if location:
+            name = location.removeprefix("node_modules/")
+            version = pkg["version"]
+            lines.append(f"| [{name}](https://www.npmjs.com/package/{name}/v/{version}) | {version} | `{pkg.get('license','待核对')}` |")
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true")
+    args = parser.parse_args()
+    expected = render()
+    if args.check:
+        if OUTPUT.read_text(encoding="utf-8") != expected:
+            raise SystemExit("Update inventory with python3 scripts/dependencies.py")
+    else:
+        OUTPUT.write_text(expected, encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()

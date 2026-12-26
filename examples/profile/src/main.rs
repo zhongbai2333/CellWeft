@@ -54,6 +54,24 @@ fn profile() -> Session {
     )
     .unwrap()
     .subtitle("离线创建一份个人资料。所有检查在本机完成。")
+    .panel("资料摘要", |v| {
+        let text = |key: &str| match &v[key] {
+            Value::Text(value) if !value.trim().is_empty() => value.as_str(),
+            _ => "未填写",
+        };
+        let opted_in = if v["news"] == Value::Flag(true) {
+            "接收"
+        } else {
+            "不接收"
+        };
+        format!(
+            "显示名称　{}\n用户名　　{}\n语言　　　{}\n简报　　　{}\n\n本地预览，不提交个人资料。",
+            text("name"),
+            text("alias"),
+            text("locale"),
+            opted_in
+        )
+    })
     .artwork(Art {
         frames: &[r"  .------.
  /  o   o \

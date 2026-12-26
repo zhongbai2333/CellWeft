@@ -1,4 +1,4 @@
-use crate::Input;
+use crate::{Input, Key};
 use cellweft_core::{
     Action, Control, Dialog, DialogKind, Editor, Field, Intent, Reject, Session, Signal, Theme,
 };
@@ -8,17 +8,27 @@ use ratatui::{
     style::{Color, Modifier, Style},
     widgets::{Block, BorderType, Clear, Paragraph, Wrap},
 };
+use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 enum Target {
     Send(Intent),
+    Press(Key),
+    Scroll(isize),
     Caret { id: Option<String> },
 }
 
 struct Hit {
     rect: Rect,
     target: Target,
+}
+
+struct Contact {
+    x: u16,
+    y: u16,
+    moved: bool,
+    target: Option<Target>,
 }
 
 /// One map per viewport. Handlers must supply the generation captured for the
@@ -30,9 +40,22 @@ pub struct Grid {
     revision: u64,
     offset: usize,
     embedded: bool,
+    touch: bool,
+    touch_hints: bool,
+    text_offset: usize,
+    text_max: usize,
+    contact: Option<Contact>,
 }
 
 impl Grid {
+    /// Larger on-screen targets for terminals which forward pointer reports.
+    pub fn touch() -> Self {
+        Self {
+            touch: true,
+            ..Self::default()
+        }
+    }
+
     /// An embedded surface leaves process and browser shortcuts to its parent.
     pub fn embedded() -> Self {
         Self {
@@ -41,12 +64,91 @@ impl Grid {
         }
     }
 
+    /// The outer host may provide touch buttons of its own.
+    pub fn set_touch_hints(&mut self, enabled: bool) {
+        self.touch_hints = enabled;
+    }
+
     pub fn generation(&self) -> u64 {
         self.generation
     }
+    fn scroll_text(&mut self, delta: isize) {
+        self.text_offset = self
+            .text_offset
+            .saturating_add_signed(delta)
+            .min(self.text_max);
+    }
+    /// Directional navigation through wrapped read-only panels is local to
+    /// a particular viewport. Other keys go straight to the shared adapter.
+    pub fn key(&mut self, s: &mut Session, input: &mut Input, key: Key) -> Result<Signal, Reject> {
+        if s.dialog()
+            .is_some_and(|d| matches!(d.kind, DialogKind::Panel | DialogKind::Help))
+        {
+            match key {
+                Key::Up => self.scroll_text(-1),
+                Key::Down => self.scroll_text(1),
+                Key::Move(cellweft_core::Motion::Start, _) => self.text_offset = 0,
+                Key::Move(cellweft_core::Motion::End, _) => self.text_offset = self.text_max,
+                _ => return input.key(s, key),
+            }
+            return Ok(Signal::None);
+        }
+        input.key(s, key)
+    }
     pub fn invalidate(&mut self) {
+        self.contact = None;
+        self.clear_map();
+    }
+
+    fn clear_map(&mut self) {
         self.generation = self.generation.wrapping_add(1);
         self.hits.clear();
+    }
+
+    fn at(&self, x: u16, y: u16) -> Option<&Target> {
+        self.hits
+            .iter()
+            .rev()
+            .find(|hit| hit.rect.contains(Position::new(x, y)))
+            .map(|hit| &hit.target)
+    }
+
+    /// A touch is provisional until release. Repaints may happen during the
+    /// gesture. Only activate a target still under the finger on release.
+    pub fn touch_start(&mut self, x: u16, y: u16) {
+        self.contact = Some(Contact {
+            x,
+            y,
+            moved: false,
+            target: self.at(x, y).cloned(),
+        });
+    }
+    pub fn touch_move(&mut self, x: u16, y: u16) {
+        if let Some(c) = &mut self.contact {
+            c.moved |= c.y.abs_diff(y) > 1 || c.x.abs_diff(x) > 2;
+        }
+    }
+    pub fn touch_end(
+        &mut self,
+        x: u16,
+        y: u16,
+        s: &mut Session,
+        input: &mut Input,
+    ) -> Result<Signal, Reject> {
+        self.touch_move(x, y);
+        let Some(c) = self.contact.take() else {
+            return Ok(Signal::None);
+        };
+        if c.moved {
+            if c.y.abs_diff(y) >= 2 && c.y.abs_diff(y) > c.x.abs_diff(x) / 2 {
+                return self.key(s, input, if y < c.y { Key::Down } else { Key::Up });
+            }
+            return Ok(Signal::None);
+        }
+        if c.target.as_ref() != self.at(x, y) {
+            return Ok(Signal::None);
+        }
+        self.click(self.generation, x, y, s, input)
     }
     fn bind(&mut self, rect: Rect, intent: Intent) {
         self.hits.push(Hit {
@@ -55,7 +157,7 @@ impl Grid {
         });
     }
     pub fn click(
-        &self,
+        &mut self,
         version: u64,
         x: u16,
         y: u16,
@@ -75,6 +177,11 @@ impl Grid {
         };
         match &hit.target {
             Target::Send(intent) => input.issue(s, intent.clone()),
+            Target::Press(key) => input.key(s, key.clone()),
+            Target::Scroll(delta) => {
+                self.scroll_text(*delta);
+                Ok(Signal::None)
+            }
             Target::Caret { id } => {
                 if let Some(id) = id
                     && input.editing().map(|p| p.0) != Some(id)
@@ -88,8 +195,14 @@ impl Grid {
     }
 
     pub fn draw(&mut self, f: &mut Frame, s: &Session, input: &Input, phase: usize) {
-        self.invalidate();
+        self.clear_map();
         self.revision = s.revision();
+        if !s
+            .dialog()
+            .is_some_and(|d| matches!(d.kind, DialogKind::Panel | DialogKind::Help))
+        {
+            self.text_offset = 0;
+        }
         let t = s.theme();
         let a = f.area();
         paint(f, a, t.foreground, t.background);
@@ -103,14 +216,21 @@ impl Grid {
         let roomy = main.height >= 16;
         let top = if roomy { 2 } else { 0 };
         let mut header = row(main, top);
+        if self.touch {
+            let exit = tail(header, 6);
+            put(f, exit, " 退出", t.warning);
+            self.bind(exit, Intent::Quit);
+            header.width -= 7;
+        }
         let state = if s.dirty() {
             "* 未保存"
         } else {
-            "已保存"
+            "无修改"
         };
-        if header.width >= 46 {
+        let show_state = header.width >= 46;
+        if show_state {
             let end = format!("{}  /  {}", t.name, state);
-            let w = end.width() as u16;
+            let w = end.width().min(usize::from(header.width / 2)) as u16;
             put(
                 f,
                 tail(header, w),
@@ -120,7 +240,8 @@ impl Grid {
             header.width -= w + 1;
         }
         let title = if header.width >= 30 {
-            format!("▚  CELLWEFT  /  {}", s.title())
+            let mark = if !show_state && s.dirty() { " *" } else { "" };
+            format!("▚  CELLWEFT  /  {}{mark}", s.title())
         } else {
             format!("{} {}", s.title(), if s.dirty() { "*" } else { "" })
         };
@@ -137,7 +258,8 @@ impl Grid {
         } else {
             toolbar + if roomy { 2 } else { 1 }
         };
-        let footer = if main.height >= 10 { 3 } else { 2 };
+        let pad_height = if self.touch && main.height >= 8 { 2 } else { 1 };
+        let footer = pad_height + if main.height >= 10 { 2 } else { 1 };
         let mut contents = Rect::new(
             main.x,
             main.y + content_y,
@@ -150,9 +272,9 @@ impl Grid {
             inspect(f, right, s, input, phase);
         }
         self.fields(f, contents, s, input);
-        let status = row(main, main.height - 2);
-        if footer == 3 {
-            let bar = row(main, main.height - 3);
+        let status = row(main, main.height - pad_height - 1);
+        if main.height >= 10 {
+            let bar = row(main, main.height - footer);
             put(f, bar, &"─".repeat(bar.width as usize), t.line);
         }
         if let Some(job) = s.progress() {
@@ -182,6 +304,12 @@ impl Grid {
         }
         let hint = if input.editing().is_some() {
             "Enter 确认   Esc 取消   Ctrl+A 全选   Ctrl+Z 撤销"
+        } else if self.touch_hints && main.width < 30 {
+            "点按下方按钮操作"
+        } else if self.touch_hints {
+            "点按选项，或用下方按钮操作"
+        } else if self.embedded && main.width < 56 {
+            "↑↓ 选择  ←→ 调整  / 命令"
         } else if self.embedded {
             "↑↓ 选择   ←→ 调整   Enter 编辑   / 命令   Esc 返回表单"
         } else if main.width < 40 {
@@ -189,12 +317,72 @@ impl Grid {
         } else if main.width < 65 {
             "↑↓ 选择  ←→ 调整  Enter 编辑  / 命令"
         } else {
-            "↑↓ 选择   ←→ 调整   Enter 编辑   Ctrl+S 保存   Ctrl+Z 撤销   q 退出"
+            "↑↓ 选择  ←→ 调整  Enter 编辑  ^S 保存  ^Z 撤销  F6 线性  q 退出"
         };
-        put(f, row(main, main.height - 1), hint, t.muted);
+        let pad = Rect {
+            height: pad_height,
+            ..row(main, main.height - pad_height)
+        };
+        if self.touch {
+            self.touch_bar(f, pad, s, input);
+        } else {
+            put(f, pad, hint, t.muted);
+        }
         if let Some(dialog) = s.dialog() {
             self.hits.clear();
             self.overlay(f, view, t, dialog, input);
+        }
+    }
+
+    fn touch_bar(&mut self, f: &mut Frame, pad: Rect, s: &Session, input: &Input) {
+        use cellweft_core::Motion;
+        let t = s.theme();
+        let buttons = if input.editing().is_some() {
+            vec![
+                ("全选", Key::Ctrl('a')),
+                ("←", Key::Move(Motion::Left, false)),
+                ("→", Key::Move(Motion::Right, false)),
+                ("取消", Key::Escape),
+                ("确认", Key::Enter),
+            ]
+        } else {
+            let mut keys = vec![("↑", Key::Up), ("↓", Key::Down)];
+            if let Some(field) = s.form().current().filter(|f| !f.read_only) {
+                match field.control {
+                    Control::Stepper { .. } => keys.extend([
+                        ("−", Key::Char('-')),
+                        ("编辑", Key::Enter),
+                        ("+", Key::Char('+')),
+                    ]),
+                    Control::Switch { .. } => keys.push(("切换", Key::Enter)),
+                    Control::Choice { .. } => keys.push(("选择", Key::Enter)),
+                    Control::Text { .. } => keys.push(("编辑", Key::Enter)),
+                    Control::Button => keys.push(("执行", Key::Enter)),
+                }
+            }
+            keys.push(("查找", Key::Char('/')));
+            if pad.width >= 35 {
+                keys.push(("保存", Key::Ctrl('s')));
+            }
+            keys
+        };
+        let n = buttons.len() as u16;
+        for (i, (label, key)) in buttons.into_iter().enumerate() {
+            let x = pad.width * i as u16 / n;
+            let width = pad.width * (i + 1) as u16 / n - x;
+            let rect = Rect {
+                x: pad.x + x,
+                width,
+                ..pad
+            };
+            let bg = if i % 2 == 0 { t.surface } else { t.background };
+            paint(f, rect, t.accent, bg);
+            let left = width.saturating_sub(label.width() as u16) / 2;
+            strong(f, skip(rect, left), label, t.accent);
+            self.hits.push(Hit {
+                rect,
+                target: Target::Press(key),
+            });
         }
     }
 
@@ -205,15 +393,23 @@ impl Grid {
             ("^S 保存", Intent::Save),
             ("^R 放弃", Intent::Discard),
             ("F2 主题", Intent::CycleTheme),
+            ("v 预览", Intent::Panel),
             ("? 帮助", Intent::Help),
             ("q 退出", Intent::Quit),
         ] {
-            if self.embedded && matches!(intent, Intent::Quit) {
+            if matches!(intent, Intent::Panel) && s.panel_title().is_none() {
+                continue;
+            }
+            if (self.embedded || self.touch) && matches!(intent, Intent::Quit) {
                 continue;
             }
             let label = match intent {
-                Intent::Discard if self.embedded => "放弃",
-                Intent::Save if self.embedded => "保存",
+                Intent::Discard if self.embedded || self.touch => "放弃",
+                Intent::Save if self.embedded || self.touch => "保存",
+                Intent::Palette if self.touch_hints || self.touch => "查找",
+                Intent::CycleTheme if self.touch_hints || self.touch => "主题",
+                Intent::Panel if self.touch_hints || self.touch => "预览",
+                Intent::Help if self.touch_hints || self.touch => "帮助",
                 _ => label,
             };
             let width = label.width() as u16 + 2;
@@ -236,7 +432,9 @@ impl Grid {
             put(f, a, "暂无设置", t.muted);
             return;
         }
-        let stride = if a.height >= 14 && fields.len() <= usize::from(a.height / 2) {
+        let stride = if (self.touch && a.height >= 6)
+            || (a.height >= 14 && fields.len() <= usize::from(a.height / 2))
+        {
             2
         } else {
             1
@@ -285,6 +483,15 @@ impl Grid {
                     &format!("{lock} {}", field.control.formatted()),
                     accent,
                 );
+            } else if let Some((id, editor)) = input.editing().filter(|(id, _)| *id == field.id) {
+                value.width -= 1;
+                edit_line(f, value, editor, t);
+                self.hits.push(Hit {
+                    rect: value,
+                    target: Target::Caret {
+                        id: Some(id.into()),
+                    },
+                });
             } else {
                 match &field.control {
                     Control::Stepper { .. } => {
@@ -296,15 +503,14 @@ impl Grid {
                         put(f, tail(value, 3), " + ", accent);
                         self.bind(tail(value, 3), Intent::on(&field.id, Action::Increase));
                         let inner = skip(value, 3);
-                        put(
-                            f,
-                            Rect {
-                                width: inner.width - 3,
-                                ..inner
-                            },
-                            &field.control.formatted(),
-                            accent,
-                        );
+                        let text = field.control.formatted();
+                        let inner = Rect {
+                            width: inner.width - 3,
+                            ..inner
+                        };
+                        let pad = inner.width.saturating_sub(text.width() as u16) / 2;
+                        put(f, skip(inner, pad), &text, accent);
+                        self.bind(inner, Intent::on(&field.id, Action::Activate));
                     }
                     Control::Choice { .. } => {
                         put(
@@ -322,30 +528,18 @@ impl Grid {
                     }
                     Control::Text { value: content, .. } => {
                         value.width -= 1;
-                        if let Some((id, editor)) =
-                            input.editing().filter(|(id, _)| *id == field.id)
-                        {
-                            edit_line(f, value, editor, t);
-                            self.hits.push(Hit {
-                                rect: value,
-                                target: Target::Caret {
-                                    id: Some(id.into()),
-                                },
-                            });
-                        } else {
-                            put(
-                                f,
-                                value,
-                                if content.is_empty() { "…" } else { content },
-                                accent,
-                            );
-                            self.hits.push(Hit {
-                                rect: value,
-                                target: Target::Caret {
-                                    id: Some(field.id.clone()),
-                                },
-                            });
-                        }
+                        put(
+                            f,
+                            value,
+                            if content.is_empty() { "…" } else { content },
+                            accent,
+                        );
+                        self.hits.push(Hit {
+                            rect: value,
+                            target: Target::Caret {
+                                id: Some(field.id.clone()),
+                            },
+                        });
                     }
                     Control::Switch { value: checked } => {
                         put(
@@ -364,6 +558,7 @@ impl Grid {
             }
             if stride == 2 {
                 let detail = skip(row(a, j as u16 * stride + 1), 3);
+                self.bind(detail, Intent::on(&field.id, Action::Focus));
                 if let Some(error) = s.errors().get(&field.id) {
                     put(f, detail, error, t.error)
                 } else {
@@ -375,7 +570,12 @@ impl Grid {
 
     fn overlay(&mut self, f: &mut Frame, a: Rect, t: &Theme, d: &Dialog, input: &Input) {
         let search = d.kind == DialogKind::Palette;
-        let size = (d.items.len().min(9) as u16 + if search { 6 } else { 8 }).max(8);
+        let reading = matches!(d.kind, DialogKind::Panel | DialogKind::Help);
+        let size = if reading {
+            16
+        } else {
+            (d.items.len().min(9) as u16 + if search { 6 } else { 8 }).max(8)
+        };
         let area = center(a, 60, size);
         f.render_widget(Clear, area);
         let block = Block::bordered()
@@ -385,6 +585,49 @@ impl Grid {
             .title(format!(" {} ", d.title));
         let inner = block.inner(area);
         f.render_widget(block, area);
+        if reading {
+            let body = if d.kind == DialogKind::Help && !self.embedded {
+                format!("{}\nF6 切到线性模式，q 请求退出。按 ↑↓ 滚动本页。", d.body)
+            } else {
+                d.body.clone()
+            };
+            let lines = wrap(&body, usize::from(inner.width));
+            let rows = usize::from(inner.height - 1);
+            self.text_max = lines.len().saturating_sub(rows);
+            self.text_offset = self.text_offset.min(self.text_max);
+            for (i, text) in lines.iter().skip(self.text_offset).take(rows).enumerate() {
+                put(f, row(inner, i as u16), text, t.foreground);
+            }
+            let controls = row(inner, inner.height - 1);
+            put(f, controls, "Esc 返回", t.positive);
+            self.bind(
+                Rect {
+                    width: 9,
+                    ..controls
+                },
+                Intent::Back,
+            );
+            if self.text_max > 0 {
+                for (column, label, delta) in [(10, " ↑ ", -1), (14, " ↓ ", 1)] {
+                    let rect = Rect {
+                        width: 3,
+                        ..skip(controls, column)
+                    };
+                    put(f, rect, label, t.accent);
+                    self.hits.push(Hit {
+                        rect,
+                        target: Target::Scroll(delta),
+                    });
+                }
+                put(
+                    f,
+                    skip(controls, 18),
+                    &format!("{}/{}", self.text_offset + 1, self.text_max + 1),
+                    t.muted,
+                );
+            }
+            return;
+        }
         let mut start = 0;
         if search {
             put(f, row(inner, 0), "/ ", t.accent);
@@ -447,6 +690,25 @@ impl Grid {
         self.bind(Rect { width: 9, ..close }, Intent::Back);
         self.bind(skip(close, 10), Action::Activate.into());
     }
+}
+
+// Keep leading indentation, empty lines and complete graphemes. The same
+// width model drives the input caret, rendering and scroll limits.
+fn wrap(text: &str, width: usize) -> Vec<&str> {
+    let mut result = Vec::new();
+    for line in text.split('\n') {
+        let (mut start, mut used) = (0, 0);
+        for (i, g) in line.grapheme_indices(true) {
+            if used + g.width() > width && i > start {
+                result.push(&line[start..i]);
+                start = i;
+                used = 0;
+            }
+            used += g.width();
+        }
+        result.push(&line[start..]);
+    }
+    result
 }
 
 fn inspect(f: &mut Frame, a: Rect, s: &Session, input: &Input, phase: usize) {

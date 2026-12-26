@@ -86,9 +86,13 @@ nav a, nav button, .list-head button, .dialog-top button {
   border: 1px solid transparent;
 }
 main { flex: 1; padding-block: clamp(22px, 3.6vh, 60px) 22px; }
-.intro { margin-bottom: 22px; }
+.intro { margin-bottom: 22px; overflow-wrap: anywhere; }
+.intro > * { min-width: 0; }
 #subtitle { margin-top: 6px; }
 .search { display: flex; align-items: center; gap: 10px; color: var(--muted); background: var(--surface); font-size: .93rem; }
+.tools { display: flex; gap: 10px; }
+.tools button { min-width: max-content; }
+.tools [data-op=panel] { min-width: 44px; max-width: 18em; }
 .lens { width: 17px; stroke: currentColor; stroke-width: 1.9; fill: none; }
 .panels { display: grid; gap: 24px; grid-template-columns: minmax(0, 1fr) 292px; align-items: start; }
 .panel { border: 1px solid var(--rule); border-radius: 7px; background: var(--surface); }
@@ -123,6 +127,7 @@ main { flex: 1; padding-block: clamp(22px, 3.6vh, 60px) 22px; }
 .changed, .unsaved { color: var(--warning) !important; }
 .help, .validation {
   display: block;
+  text-wrap: pretty;
   color: var(--muted);
   font-size: .87rem;
   margin-top: 3px;
@@ -137,7 +142,7 @@ main { flex: 1; padding-block: clamp(22px, 3.6vh, 60px) 22px; }
 .stepper input { width: 100%; min-height: 34px; border: 0; padding: 0 3px; text-align: center; appearance: textfield; }
 .stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .step { padding: 0; flex: 0 0 36px; min-height: 36px; color: var(--accent); border-color: transparent; font-size: 1.3rem; }
-.stepper .unit { color: var(--muted); padding-right: 10px; font-size: .85rem; }
+.stepper .unit { color: var(--muted); padding-right: 10px; font-size: .85rem; flex: none; max-width: 27%; overflow-wrap: anywhere; }
 .run { border-color: var(--line); color: var(--accent); }
 .run:disabled { border-style: dashed; background-color: transparent; }
 .switch-state { padding-right: 12px; font-size: .92rem; }
@@ -200,8 +205,10 @@ dialog {
   overflow-y: auto;
 }
 dialog::backdrop { background: rgb(0 0 0 / 65%); }
-dialog h2 { font-size: 1.15rem; }
-dialog p { margin-top: 8px; }
+dialog h2 { font-size: 1.15rem; overflow-wrap: anywhere; }
+dialog p { margin-top: 8px; overflow-wrap: anywhere; }
+#dialog-body { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 49dvh; overflow-y: auto; line-height: 1.8; }
+dialog[data-kind=panel] #dialog-body { color: var(--foreground); }
 dialog input { width: 100%; margin: 14px 0 6px; }
 .dialog-top button { font-size: 1.4rem; min-width: 40px; }
 #entries { display: grid; gap: 5px; margin: 12px -5px 0; padding: 5px; max-height: 46dvh; overflow-y: auto; }
@@ -260,7 +267,7 @@ dialog[data-kind=discard] .entry:last-child { color: var(--error); }
   dialog { padding: 14px; }
 }
 @media (max-width: 360px) {
-  .brand svg, nav a span { display: none; }
+  .brand svg, nav a .jump { display: none; }
   .top { gap: 2px; }
   .field { grid-template-columns: minmax(0, 1fr); }
   .control.switch { justify-content: flex-start; }
@@ -276,4 +283,119 @@ dialog[data-kind=discard] .entry:last-child { color: var(--error); }
   .switch input::before { display: none; }
   .field.current, .entry[aria-current=true] { outline: 2px solid Highlight; outline-offset: -3px; }
   .brand svg { fill: CanvasText; }
+}
+/* The same controls also work on tablets, convertible laptops and phones
+   with a hardware keyboard. Keep pinch zoom available at every breakpoint. */
+#touch-pad { display: none; }
+#cells.swipe { touch-action: pan-x pinch-zoom; }
+html:has(dialog[open]) { overflow: hidden; }
+@media (any-pointer: coarse), (max-width: 800px) {
+  :root { --left: max(3.5vw, env(safe-area-inset-left)); --right: max(3.5vw, env(safe-area-inset-right)); }
+  .wrap { width: min(1088px, 100% - var(--left) - var(--right)); }
+  header { padding-top: env(safe-area-inset-top); }
+  nav a, nav button, .dialog-top button, button, input, select, .stepper input,
+  .step, .feedback button, .restore, .list-head button, .control.text input {
+    min-height: 44px;
+    min-width: 44px;
+    touch-action: manipulation;
+  }
+  input, select { font-size: 16px; }
+  nav a { display: grid; place-items: center; padding-block: 0; }
+  .destination { display: block; line-height: 44px; }
+  .control.choice { position: relative; }
+  .choice select { appearance: none; height: 46px; padding-right: 32px; }
+  .control.choice::after {
+    content: ""; position: absolute; right: 14px; pointer-events: none;
+    width: 7px; height: 7px; border: solid currentColor;
+    border-width: 0 2px 2px 0; transform: translateY(-2px) rotate(45deg);
+  }
+  nav { gap: 4px; }
+  .list-head { padding-block: 3px; }
+  .list-head button { padding-block: 0; }
+  .field { grid-template-columns: 24px minmax(0, 1fr) minmax(172px, 29%); }
+  .step { flex-basis: 44px; }
+  .stepper .unit { padding-right: 5px; max-width: min(27%, 100% - 132px); }
+  .switch input {
+    background: transparent !important; border: 0; position: relative;
+    height: 44px; width: 54px; padding: 0; border-radius: 6px;
+  }
+  .switch input::before {
+    position: absolute; top: 8px; left: 2px; height: 28px; width: 50px;
+    margin: 0; box-sizing: border-box; border: 1px solid var(--muted);
+    border-radius: 18px; background: var(--background);
+  }
+  .switch input:checked::before { background: var(--accent); border-color: var(--accent); }
+  .switch input::after {
+    content: ""; position: absolute; left: 7px; top: 13px; width: 18px; height: 18px;
+    border-radius: 12px; background: var(--muted);
+  }
+  .switch input:checked::after { left: 29px; background: var(--background); }
+  .field:has(.switch), .field:has(.switch) label { cursor: pointer; touch-action: manipulation; }
+  #touch-pad {
+    width: min(96vw, 620px); display: flex; align-items: center; gap: 6px; padding: 4px 0;
+  }
+  #touch-pad button { padding: 0 7px; min-height: 46px; font-size: .94rem; }
+  #touch-pad [data-key] { font-size: 1.2rem; }
+  #touch-pad [data-key=Enter] { font-size: 1rem; }
+  .touch-center { display: flex; flex: 1; min-width: 0; gap: 6px; }
+  .touch-center button { flex: 1; color: var(--accent); background: var(--tint); overflow: hidden; text-overflow: ellipsis; }
+  #touch-pad button[aria-disabled=true] { color: var(--muted); background: var(--surface); }
+  #terminal { display: flex; flex-direction: column; justify-content: center; gap: 5px; }
+  #cells { height: clamp(142px, 100dvh - 268px - env(safe-area-inset-bottom) - env(safe-area-inset-top), 860px); }
+  .typing footer { position: static; }
+  dialog[open] {
+    display: flex; flex-direction: column;
+    max-height: calc(var(--visible-height,100dvh) - 32px);
+    max-width: min(94vw, 100% - var(--left) - var(--right));
+  }
+  dialog[open] > * { flex-shrink: 0; }
+  dialog[open] #entries, dialog[open] #dialog-body { min-height: 48px; flex-shrink: 1; overscroll-behavior: contain; }
+  .typing dialog[open] {
+    top: calc(var(--visible-top,0px) + 8px);
+    bottom: auto;
+    margin-block: 0;
+    max-height: calc(var(--visible-height,100dvh) - 16px);
+  }
+  .typing #entries { max-height: none; }
+  .typing #query { margin: 5px 0; }
+  .typing #results { margin-top: 4px; }
+  #dialog-body { max-height: calc(var(--visible-height,100dvh) * .52); }
+}
+@media (max-width: 600px) {
+  .tools button { min-width: 0; }
+  .tools [data-op=panel] { max-width: 42%; }
+  .help { text-wrap: balance; }
+  .tools .search { width: auto; flex: 1; padding: 0 10px; font-size: .89rem; }
+  .field { grid-template-columns: minmax(0, 1fr) 168px; }
+  .control.switch { justify-content: flex-end; }
+  #touch-pad { gap: 4px; }
+  #touch-pad button { padding-inline: 5px; }
+  nav a, nav button { padding-inline: 5px; }
+}
+@media (max-width: 380px) {
+  #touch-pad [data-op=panel] { display: none; }
+  .field { grid-template-columns: minmax(0, 1fr); }
+  .field:has(.switch) { grid-template-columns: minmax(0, 1fr) 104px; }
+  .brand svg, .category, nav a .jump { display: none; }
+  #touch-pad { gap: 3px; }
+  .tools { gap: 5px; }
+  .tools button { padding-inline: 9px; }
+}
+@media (max-width: 335px) {
+  #touch-pad [data-key=Enter]:not(:first-child) { min-width: 44px; }
+  .touch-center { gap: 2px; }
+  .brand { font-size: .9rem; }
+  nav { gap: 1px; }
+  nav button, nav a { font-size: .82rem; padding-inline: 3px; }
+  .tools .lens { display: none; }
+  .tools button { font-size: .9rem; }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .typing dialog[open] { padding: 6px 12px; }
+  .typing #entries { margin-top: 0; }
+  .typing #results { position: absolute; clip-path: inset(50%); }
+  .typing .dialog-top button { min-height: 44px; padding: 0; }
+}
+@media (forced-colors: active) {
+  .switch input::after { display: none; }
 }

@@ -35,6 +35,18 @@ fn settings() -> Session {
     )
     .unwrap()
     .subtitle("调整字号、缩进和目录，再保存为本地偏好。")
+    .panel("样式预览", |values| {
+        let (Value::Number(indent), Value::Number(px), Value::Text(font)) =
+            (&values["indent"], &values["size"], &values["font"])
+        else { unreachable!() };
+        let font = match font.as_str() { "kai" => "楷体", "sans" => "黑体", _ => "宋体" };
+        let title = if values["bold"] == Value::Flag(true) { "加粗" } else { "常规" };
+        let toc = if values["toc"] == Value::Flag(true) { "有目录" } else { "无目录" };
+        let pad = "　".repeat(*indent as usize);
+        format!(
+            "{font} · {px} px · 标题{title} · {toc}\n\n第一章　潮声\n\n{pad}海风翻过堤岸。远处的渔船回到港口，灯光连成一线。\n\n{pad}凌晨四点，第一封信落在窗边。\n\n纯文本示意，缩进按全角字宽显示。"
+        )
+    })
     .artwork(Art {
         frames: &[
             r"     .      *     .

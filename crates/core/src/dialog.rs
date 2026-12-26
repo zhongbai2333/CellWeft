@@ -7,21 +7,46 @@ pub enum DialogKind {
     Discard,
     Quit,
     Help,
+    Panel,
     Choose,
 }
+
+#[derive(Debug, Clone)]
+pub(crate) enum Decision {
+    Send(Intent),
+    Discard,
+    Quit,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Entry {
     pub label: String,
     pub hint: String,
     #[serde(skip)]
-    pub(crate) intent: Intent,
+    pub(crate) decision: Decision,
 }
 impl Entry {
     pub(crate) fn new(label: impl Into<String>, hint: impl Into<String>, intent: Intent) -> Self {
         Self {
             label: label.into(),
             hint: hint.into(),
-            intent,
+            decision: Decision::Send(intent),
+        }
+    }
+    pub(crate) fn confirmation(quit: bool) -> Self {
+        Self {
+            label: if quit {
+                "放弃并退出"
+            } else {
+                "放弃修改"
+            }
+            .into(),
+            hint: String::new(),
+            decision: if quit {
+                Decision::Quit
+            } else {
+                Decision::Discard
+            },
         }
     }
 }

@@ -198,7 +198,7 @@ impl Field {
             Control::Stepper {
                 value, min, max, ..
             } => {
-                ops.push(Set);
+                ops.extend([Set, Activate]);
                 if value > min {
                     ops.push(Decrease)
                 }
@@ -262,6 +262,7 @@ pub enum Reject {
     ReadOnly,
     Unsupported,
     WrongType,
+    Integer,
     Limit,
     InvalidOptions,
     InvalidOption,
@@ -281,6 +282,7 @@ impl Reject {
             Self::Disabled => "此项已禁用",
             Self::ReadOnly => "此项只读",
             Self::Unsupported => "此项不支持该操作",
+            Self::Integer => "请输入有效整数",
             Self::WrongType => "数值类型不匹配",
             Self::Limit => "已达到边界或超出范围",
             Self::InvalidOptions => "选项标识重复或列表为空",
@@ -390,7 +392,7 @@ impl Control {
                 Value::Text(options[next].key.clone())
             }
             (Self::Button, Activate) => return Ok(Change::Invoked),
-            (Self::Text { .. }, Activate) => return Ok(Change::Edit),
+            (Self::Text { .. } | Self::Stepper { .. }, Activate) => return Ok(Change::Edit),
             _ => return Err(Reject::Unsupported),
         };
         self.validate_value(&val)?;

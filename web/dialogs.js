@@ -24,6 +24,10 @@ export class Dialogs {
         this.send({op: 'back'});
       } else if (['ArrowDown', 'ArrowUp'].includes(event.key) && this.snapshot.items.length) {
         event.preventDefault();
+        if (['panel', 'help'].includes(this.snapshot.kind)) {
+          byId('dialog-body').scrollBy(0, event.key === 'ArrowDown' ? 40 : -40);
+          return;
+        }
         this.send(action(null, event.key === 'ArrowDown' ? 'next' : 'previous'));
         if (event.target !== this.query) this.entries.children[this.snapshot.index]?.focus();
       } else if (event.target === this.query && event.key === 'Enter') {
@@ -44,25 +48,47 @@ export class Dialogs {
         this.accept();
       }
     });
+    this.text.addEventListener('input', () => this.editError(''));
     byId('edit-ok').onclick = () => this.accept();
     byId('edit-back').onclick = () => this.editor.close();
   }
 
   edit(node) {
     this.id = node.id;
+    const c = node.control;
+    this.numeric = c.kind === 'stepper';
+    this.text.type = this.numeric ? 'number' : 'text';
+    this.text.inputMode = this.numeric && c.min >= 0 ? 'numeric' : 'text';
+    this.text.min = this.numeric ? c.min : '';
+    this.text.max = this.numeric ? c.max : '';
+    this.text.required = this.numeric;
     this.text.value = node.control.value;
     byId('edit-title').textContent = node.label;
-    byId('edit-hint').textContent = node.help;
-    byId('edit-error').textContent = '';
+    const range = this.numeric ? ' ' + c.min + ' – ' + c.max + ' ' + c.unit : '';
+    byId('edit-hint').textContent = node.help + range;
+    this.editError('');
     this.editor.showModal();
     this.text.focus();
-    this.text.setSelectionRange(this.text.value.length, this.text.value.length);
+    if (this.numeric) this.text.select();
+    else this.text.setSelectionRange(this.text.value.length, this.text.value.length);
+  }
+
+  editError(message) {
+    byId('edit-error').textContent = message;
+    if (message) this.text.setAttribute('aria-invalid', 'true');
+    else this.text.removeAttribute('aria-invalid');
   }
 
   accept() {
-    if (this.send(action(this.id, 'set', this.text.value))) this.editor.close();
+    if (this.numeric && !this.text.validity.valid) {
+      this.editError('请输入 ' + this.text.min + ' 到 ' + this.text.max + ' 的整数');
+      this.text.focus();
+      return;
+    }
+    const value = this.numeric ? this.text.valueAsNumber : this.text.value;
+    if (this.send(action(this.id, 'set', value))) this.editor.close();
     else {
-      byId('edit-error').textContent = byId('error').textContent;
+      this.editError(byId('error').textContent);
       this.text.focus();
     }
   }
@@ -81,8 +107,9 @@ export class Dialogs {
       this.modal.dataset.kind = d.kind;
       byId('dialog-title').textContent = d.title;
       byId('dialog-body').textContent = d.body + (d.kind === 'help'
-        ? ' 在表单中用 Tab 切换控件，空格切换开关，Ctrl 或 ⌘ 加 S 保存。用 Tab 离开字符操作区，按 Esc 返回表单。'
+        ? '\n表单支持点按和 Tab 导航。用 Tab 离开字符操作区，按 Esc 返回表单。在 Mac 上也可用 ⌘ 加 S 保存。'
         : '');
+      byId('dialog-body').scrollTop = 0;
       this.query.hidden = !palette;
     }
     if (palette && (fresh || this.query.value !== d.query) && !inComposition({target: this.query})) {
