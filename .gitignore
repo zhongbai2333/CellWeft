@@ -2,3 +2,16 @@
 **/dist/
 .DS_Store
 /scripts/node_modules/
+/native/target/
+/native/android/.gradle/
+/native/android/.kotlin/
+/native/android/local.properties
+/native/android/Generated/
+/native/android/**/build/
+/native/android/**/.cxx/
+/native/ios/Generated/
+/native/ios/.build/
+/native/ios/.swiftpm/
+**/xcuserdata/
+**/*.xcuserstate
+**/.idea/

@@ -1,0 +1,17 @@
+[package]
+name = "cellweft-mobile"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cellweft-bridge = { path = "../bridge" }
+cellweft-catalog.workspace = true
+
+[lib]
+crate-type = ["rlib"]
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile = "3.25"

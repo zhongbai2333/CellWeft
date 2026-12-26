@@ -1,0 +1,1 @@
+-keep class dev.cellweft.ui.NativeBridge { *; }

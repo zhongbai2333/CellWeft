@@ -1,0 +1,48 @@
+apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
+apply plugin: 'org.jetbrains.kotlin.plugin.compose'
+// Do not advertise ABIs supplied only by transitive AndroidX libraries.
+def runtimeAbis = rootProject.fileTree('Generated/jniLibs') {
+    include '*/libcellweft_mobile.so'
+}.files.collect { it.parentFile.name }
+android {
+    namespace = 'dev.cellweft.demo'
+    compileSdk 36
+    defaultConfig {
+        applicationId "dev.cellweft.demo"
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName "0.1.0"
+        ndk { abiFilters.addAll(runtimeAbis) }
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
+        // Install an optimized local build without signing a production release.
+        preview {
+            initWith release
+            applicationIdSuffix = ".preview"
+            signingConfig = signingConfigs.debug
+            matchingFallbacks = ['release']
+        }
+    }
+    buildFeatures { compose = true }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+dependencies {
+    implementation project(':cellweft')
+    implementation 'androidx.activity:activity-compose:1.9.3'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4:1.7.6'
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
+    debugImplementation 'androidx.compose.ui:ui-test-manifest:1.7.6'
+}

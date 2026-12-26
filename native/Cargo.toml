@@ -1,0 +1,24 @@
+# Desktop and mobile SDK dependencies stay out of terminal/Web builds.
+[workspace]
+resolver = "3"
+members = ["desktop", "bridge", "mobile"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+
+[workspace.dependencies]
+cellweft-core = { path = "../crates/core" }
+cellweft-host = { path = "../crates/host" }
+cellweft-catalog = { path = "../examples/catalog" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = "debuginfo"
+lto = "thin"
