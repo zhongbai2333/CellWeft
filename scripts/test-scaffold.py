@@ -25,7 +25,8 @@ def main():
             parent.symlink_to(real, target_is_directory=True)
         app = parent / "独立 应用"
         create = [sys.executable, str(SCAFFOLD), str(app), "--id"]
-        for bad in ("", "42", "a/b", "Hello", "a" * 33):
+        for bad in ("", "42", "a/b", "Hello", "a" * 33, "build", "deps", "examples",
+                    "incremental", "con", "nul", "lpt1", "com9"):
             assert subprocess.run([*create, bad], capture_output=True).returncode != 0
             assert not app.exists()
         subprocess.run([*create, "folio"], check=True)
@@ -37,6 +38,7 @@ def main():
             assert (app / name).is_file(), name
         assert 'dev.cellweft.appfolio' in (app / "native/android/app/build.gradle").read_text()
         assert 'dev.cellweft.appfolio' in (app / "native/ios/CellWeftDemo.xcodeproj/project.pbxproj").read_text()
+        assert 'dev.cellweft.appfolio' in (app / "src/desktop.rs").read_text()
 
         def run(*args):
             try:
@@ -56,6 +58,21 @@ def main():
         assert [f["id"] for f in screen["form"]["nodes"]] == ["scale", "wrap", "label", "align"]
         for mode in ("desktop", "mobile"):
             run("cargo", "check", "--locked", "--no-default-features", "--features", mode)
+        # Exercise packaging preflight without requiring a cross linker or a display.
+        output = app / "dist"
+        output.mkdir()
+        sentinel = output / "folio"
+        sentinel.write_text("existing", encoding="utf-8")
+        if os.name == "posix":
+            packager = ["./cw", "package"]
+            assert b"--memory" in run("./cw", "desktop", "--help")
+        else:
+            packager = [sys.executable, str(ROOT / "scripts/package-desktop.py"), "--project", "."]
+        run(*packager, "--help")
+        collision = subprocess.run([*packager, "--target", "x86_64-unknown-linux-gnu"],
+                                   cwd=app, env=env, capture_output=True)
+        assert collision.returncode == 2 and b"folio" in collision.stderr, collision.stderr
+        assert sentinel.read_text(encoding="utf-8") == "existing"
         for mode in ("terminal", "desktop", "mobile"):
             names = run("cargo", "tree", "--locked", "--no-default-features", "--features", mode,
                         "--edges", "normal", "--prefix", "none").decode()

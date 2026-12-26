@@ -16,6 +16,7 @@ CARGO = """[package]
 name = "cw-@id"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.90"
 publish = false
 
 [workspace]
@@ -103,7 +104,8 @@ if [ "$#" -gt 0 ]; then shift; fi
 if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
 case "$mode" in
     terminal) exec cargo run --locked --bin @id -- "$@" ;;
-    desktop) exec cargo run --locked --no-default-features --features desktop --bin @id-desktop ;;
+    desktop) exec cargo run --locked --no-default-features --features desktop --bin @id-desktop -- "$@" ;;
+    package) exec python3 "$kit/scripts/package-desktop.py" --project "$PWD" "$@" ;;
     web)
         CARGO_PROFILE_RELEASE_STRIP=none cargo build --locked --release --target wasm32-unknown-unknown --bin @id
         "$kit/scripts/bundle-web.sh" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/@id.wasm" "$PWD/target/site" "$PWD/Cargo.lock"
@@ -114,7 +116,7 @@ case "$mode" in
         "$kit/scripts/build-ios.sh"
         echo "Open native/ios/CellWeftDemo.xcodeproj"
         ;;
-    *) echo "Usage: ./cw terminal|desktop|web|android|ios" >&2; exit 2 ;;
+    *) echo "Usage: ./cw terminal|desktop|package|web|android|ios" >&2; exit 2 ;;
 esac
 '''
 
@@ -125,7 +127,8 @@ GUIDE = """# @id
 ```sh
 ./cw terminal --memory
 ./cw terminal --accessible --memory
-./cw desktop
+./cw desktop --memory
+./cw package
 ./cw web
 python3 scripts/preview.py
 ./cw android
@@ -133,6 +136,7 @@ python3 scripts/preview.py
 ```
 
 首次运行生成 Cargo.lock，建议提交到应用自己的仓库。编译器和 SDK 要求见 [CellWeft 平台说明](@source/docs/PLATFORMS.md)。
+桌面入口支持 --memory 和 --state FILE。打包输出到 dist，可用 ./cw package 目录名 另选目录。macOS 可加 --universal。
 Android 的工程位于 native/android，iOS 构建完成后打开 native/ios/CellWeftDemo.xcodeproj。
 移动端工程是可自由修改的外壳。应用名、标识、签名和图标由你决定。
 请保留此项目与 CellWeft 源码的相对位置，生成的工程通过本地路径依赖框架。
@@ -170,8 +174,18 @@ def generate(out, dest, name):
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let session = cellweft_mobile::page();
-    let file = cellweft_egui::default_file(session.id())?;
-    cellweft_egui::run(session, Some(file))?;
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    let file = match args.as_slice() {
+        [] => Some(cellweft_egui::default_file(session.id())?),
+        [flag] if flag == "--memory" => None,
+        [flag, path] if flag == "--state" => Some(path.into()),
+        [flag] if flag == "--help" || flag == "-h" => {
+            println!("@id [--memory | --state FILE]");
+            return Ok(());
+        }
+        _ => return Err("未知或重复的参数，请使用 --help 查看用法".into()),
+    };
+    cellweft_egui::run_with_app_id(session, file, "dev.cellweft.app@id")?;
     Ok(())
 }
 ''')
@@ -244,6 +258,10 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch("[a-z][a-z0-9]{0,31}", args.id):
         parser.error("--id 需要 1 到 32 个小写字母或数字，以字母开头")
+    if args.id in {"build", "deps", "examples", "incremental"}:
+        parser.error(f"Cargo 会将 {args.id} 用作构建目录，请换一个 --id")
+    if re.fullmatch(r"con|prn|aux|nul|(?:com|lpt)[1-9]", args.id):
+        parser.error(f"Windows 保留了文件名 {args.id}，请换一个 --id")
     dest = args.path.expanduser().absolute()
     if dest.exists() or dest.is_symlink():
         parser.error(f"目录已存在，未做修改 {dest}")

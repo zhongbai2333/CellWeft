@@ -242,10 +242,16 @@ impl eframe::App for Desktop {
 
 /// Run a standalone native window. Pass None for a volatile session.
 pub fn run(session: Session, file: Option<PathBuf>) -> eframe::Result {
+    run_with_app_id(session, file, "dev.cellweft.desktop")
+}
+
+/// Run a packaged application with its own stable desktop identity.
+/// Use the same identifier as the application bundle and Wayland desktop file.
+pub fn run_with_app_id(session: Session, file: Option<PathBuf>, app_id: &str) -> eframe::Result {
     let title = format!("{} · {}", session.title(), session.brand_name());
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_app_id("dev.cellweft.desktop")
+            .with_app_id(app_id)
             .with_inner_size([980., 750.])
             .with_min_inner_size([380., 390.])
             .with_icon(style::icon()),
