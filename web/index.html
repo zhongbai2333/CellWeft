@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <meta name="referrer" content="no-referrer">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23ff956f' d='M0 0h20v12H0zm12 20h20v12H12zM0 14h10v18H0zM22 0h10v18H22z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="./styles.css">
+  <title>CellWeft</title>
+  <script type="module" src="./host.js"></script>
+</head>
+<body>
+  <div id="boot" role="status">CellWeft · 正在载入本地界面…</div>
+  <noscript>此页面需要 JavaScript 和 WebAssembly。终端版支持 --linear 逐行操作。</noscript>
+  <header hidden id="header">
+    <div class="wrap top">
+      <div class="brand"><svg aria-hidden="true" viewBox="0 0 32 32"><path d="M0 0h20v12H0zm12 20h20v12H12zM0 14h10v18H0zM22 0h10v18H22z"/></svg>CellWeft</div>
+      <nav aria-label="视图与帮助">
+        <!-- examples -->
+        <button id="view">字符视图</button>
+        <button data-op="help">帮助 <kbd>?</kbd></button>
+      </nav>
+    </div>
+  </header>
+  <main class="wrap" id="main" hidden>
+    <div class="intro">
+      <div>
+        <h1 id="title"></h1>
+        <p id="subtitle"></p>
+      </div>
+      <button class="search" data-op="palette" aria-keyshortcuts="/">
+        <svg viewBox="0 0 20 20" class="lens" aria-hidden="true">
+          <circle cx="8" cy="8" r="5.7"/><path d="M12 12l6 6"/>
+        </svg>查找设置与命令 <kbd>/</kbd>
+      </button>
+    </div>
+    <div class="panels">
+      <section aria-labelledby="fields-title" class="panel">
+        <div class="list-head">
+          <h2 id="fields-title">设置项 <span id="count"></span></h2>
+          <div>
+            <button data-op="undo"><span aria-hidden="true">↶</span> 撤销</button>
+            <button data-op="redo"><span aria-hidden="true">↷</span> 重做</button>
+          </div>
+        </div>
+        <div id="fields"></div>
+      </section>
+      <aside>
+        <section id="inspector" class="panel" aria-hidden="true">
+          <div id="illustration"><pre id="art"></pre></div>
+          <div class="context">
+            <div class="meta"><span id="category"></span><span id="position"></span></div>
+            <h2 id="current"></h2>
+            <p id="hint"></p>
+            <p id="detail"></p>
+          </div>
+        </section>
+        <section class="panel preferences" aria-labelledby="pref-title">
+          <h2 id="pref-title">界面偏好</h2>
+          <button data-op="cycle_theme">切换主题<span id="theme"></span></button>
+          <button data-op="art" aria-pressed="false">字符画<span aria-hidden="true"></span></button>
+          <button data-op="motion" aria-pressed="false">动态效果<span aria-hidden="true"></span></button>
+          <p id="reduced" hidden>系统已减少动态效果</p>
+        </section>
+      </aside>
+    </div>
+  </main>
+  <div hidden id="terminal" role="main" aria-labelledby="grid-title">
+    <h1 class="sr" id="grid-title"></h1>
+    <div id="grid" role="group" tabindex="0" aria-label="字符操作区。方向键选择和调整，回车编辑，Esc 返回表单，Tab 离开。">
+      <div id="cells" aria-hidden="true"></div>
+    </div>
+    <p id="grid-describe" class="sr" role="status" aria-atomic="true"></p>
+  </div>
+  <footer hidden id="footer">
+    <div class="wrap statusbar">
+      <div class="feedback">
+        <span id="dirty"></span>
+        <div id="notice" role="status" aria-atomic="true"></div>
+        <div id="error" role="alert" aria-atomic="true"></div>
+        <div id="progress" hidden>
+          <label for="meter" id="job"></label>
+          <progress id="meter" max="100"></progress>
+          <button data-op="cancel_task">取消任务</button>
+        </div>
+        <button data-op="retry" hidden>重试任务</button>
+      </div>
+      <div class="actions">
+        <button data-op="discard">放弃修改</button>
+        <button data-op="save" class="primary" aria-keyshortcuts="Control+s Meta+s">保存 <kbd>Ctrl S</kbd></button>
+      </div>
+    </div>
+  </footer>
+  <dialog id="modal" aria-labelledby="dialog-title" aria-describedby="dialog-body">
+    <div class="dialog-top">
+      <h2 id="dialog-title"></h2>
+      <button data-op="back" aria-label="关闭对话框">×</button>
+    </div>
+    <p id="dialog-body"></p>
+    <input id="query" type="search" autocomplete="off" aria-label="查找设置与命令"
+           placeholder="输入名称、标识或命令" hidden>
+    <div id="entries"></div>
+    <p id="results" role="status"></p>
+  </dialog>
+  <dialog id="editor" aria-labelledby="edit-title">
+    <h2 id="edit-title"></h2>
+    <input id="edit-text" type="text" autocomplete="off" aria-labelledby="edit-title" aria-describedby="edit-hint edit-error">
+    <p id="edit-hint"></p>
+    <p id="edit-error" role="alert"></p>
+    <div class="actions">
+      <button id="edit-back">取消</button>
+      <button id="edit-ok" class="primary">确认</button>
+    </div>
+  </dialog>
+</body>
+</html>

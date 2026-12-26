@@ -1,16 +1,14 @@
 #!/bin/sh
 set -eu
 cd "$(dirname "$0")/.."
-# The CLI and the crate use a versioned binding format.
-version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/"/,"",$3); print $3; exit}' Cargo.lock)
-if ! command -v wasm-bindgen >/dev/null || [ "$(wasm-bindgen --version)" != "wasm-bindgen $version" ]; then
-  echo "Install matching CLI: cargo install wasm-bindgen-cli --locked --version $version" >&2
-  exit 1
-fi
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-cargo build --release --locked --target wasm32-unknown-unknown -p cellweft-settings
-mkdir -p target/site
-wasm-bindgen --target web --out-dir target/site --out-name settings \
-  "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/cellweft-settings.wasm"
-cp examples/settings/index.html target/site/
+CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --locked --target wasm32-unknown-unknown -p cellweft-settings -p cellweft-profile
+export_dir="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release"
+bundle_example() {
+    scripts/bundle-web.sh "$export_dir/cellweft-$1.wasm" "$2"
+    sed "s|<!-- examples -->|<a href=\"$3\">$4 <span aria-hidden=\"true\">↗</span></a>|" \
+        web/index.html > "$2/index.html"
+}
+bundle_example settings target/site ./profile/ 个人资料
+bundle_example profile target/site/profile ../ 阅读样式
 echo "Preview: python3 -m http.server 8080 --bind 127.0.0.1 --directory target/site"

@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "application": "settings",
+  "fields": {
+    "indent": 3,
+    "bold": false,
+    "toc": true,
+    "font": "kai",
+    "size": 19,
+    "name": "银河，é👩‍👩‍👧‍👦"
+  },
+  "preferences": { "theme": 0, "art": true, "motion": true }
+}

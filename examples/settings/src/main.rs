@@ -1,130 +1,95 @@
-//! A single application definition. All changes are in memory.
-#![forbid(unsafe_code)]
-use cellweft_core::{Action, Control, Field, Form};
+use cellweft::{Art, Errors, Field, Response, Session, Update, Value};
 
-fn settings() -> Form {
-    Form::new(vec![
-        Field {
-            id: "indent",
-            label: "首行缩进",
-            control: Control::Stepper {
-                value: 2,
-                max: 4,
-                unit: "em",
-            },
-        },
-        Field {
-            id: "bold",
-            label: "标题加粗",
-            control: Control::Switch(true),
-        },
-        Field {
-            id: "toc",
-            label: "正文目录",
-            control: Control::Switch(true),
-        },
-    ])
-    .expect("valid settings")
-}
-const TITLE: &str = "CellWeft / 样式";
-const HELP: &str = "↑↓ 选择   ←→ 调整   空格 切换";
-
-#[cfg(not(target_arch = "wasm32"))]
-mod linear;
-
-#[cfg(not(target_arch = "wasm32"))]
-fn main() -> std::io::Result<()> {
-    use ratatui::crossterm::event::{self, Event, KeyCode, KeyEventKind, KeyModifiers};
-    let mut form = settings();
-    if std::env::args().any(|arg| arg == "--linear") {
-        return linear::run(&mut form, std::io::stdin().lock(), std::io::stdout().lock());
-    }
-    ratatui::run(|terminal| {
-        loop {
-            terminal.draw(|frame| {
-                cellweft_ratatui::render(frame, &form, TITLE, &format!("{HELP}   q 退出"))
-            })?;
-            let Event::Key(key) = event::read()? else {
-                continue;
-            };
-            if key.kind == KeyEventKind::Release {
-                continue;
-            }
-            let action = match key.code {
-                KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                KeyCode::Char('c') if key.modifiers.contains(KeyModifiers::CONTROL) => {
-                    return Ok(());
-                }
-                KeyCode::Down | KeyCode::Tab => Action::Next,
-                KeyCode::Up | KeyCode::BackTab => Action::Previous,
-                KeyCode::Left => Action::Decrease,
-                KeyCode::Right => Action::Increase,
-                KeyCode::Char(' ') => Action::Toggle,
-                _ => continue,
-            };
-            form.dispatch(action);
+fn settings() -> Session {
+    Session::new(
+        "settings",
+        "阅读样式",
+        vec![
+            Field::stepper("indent", "首行缩进", 2, 0, 4, "em")
+                .group("段落")
+                .help("每个自然段首行留出的字宽。"),
+            Field::switch("bold", "标题加粗", true)
+                .group("标题")
+                .help("用更醒目的字重区分章节标题。"),
+            Field::switch("toc", "正文目录", true)
+                .group("结构")
+                .help("在正文前保留一页可见的目录。"),
+            Field::choice(
+                "font",
+                "正文字体",
+                "serif",
+                [("serif", "宋体"), ("sans", "黑体"), ("kai", "楷体")],
+            )
+            .group("段落")
+            .help("为样式选择首选字族。"),
+            Field::stepper("size", "文字大小", 18, 12, 36, "px")
+                .group("段落")
+                .help("设置阅读字号。"),
+            Field::text("name", "方案名称", "晚风", 32)
+                .group("方案")
+                .help("请填写 1 到 32 个字符，不能全为空格。"),
+            Field::button("proof", "检查样式")
+                .group("方案")
+                .help("分步检查当前样式，可在完成前取消。"),
+        ],
+    )
+    .unwrap()
+    .subtitle("调整字号、缩进和目录，再保存为本地偏好。")
+    .artwork(Art {
+        frames: &[
+            r"     .      *     .
+   .-------. .-------.
+  / .----.  |  .----. \
+ /  .---.   |   .---.  \
+'--------.__|__.--------'",
+            r"     *      .      .
+   .-------. .-------.
+  / .----.  |  .----. \
+ /  .---.   |   .---.  \
+'--------.__|__.--------'",
+        ],
+    })
+    .validate_with(|v| {
+        let mut errors = Errors::new();
+        if matches!(&v["name"],Value::Text(name) if name.trim().is_empty()) {
+            errors.insert("name".into(), "请填写方案名称".into());
         }
+        errors
+    })
+    .on_button(|_, values| {
+        let valid = matches!(&values["name"],Value::Text(t) if !t.trim().is_empty());
+        let size = values["size"].clone();
+        let indent = values["indent"].clone();
+        let mut lines = 0;
+        let mut longest = 0;
+        let mut sample = [
+            "海风翻过堤岸。",
+            "远处的渔船回到港口，灯光连成一线。",
+            "凌晨四点，第一封信落在窗边。",
+        ]
+        .into_iter()
+        .cycle()
+        .take(24);
+        Response::task("样式检查", move || {
+            if let Some(line) = sample.next() {
+                lines += 1;
+                longest = longest.max(line.chars().count() as i32);
+                return Update::Progress(lines * 4);
+            }
+            if !valid {
+                return Update::Failed("方案名称为空。请填写后重试。".into());
+            }
+            let (Value::Number(px), Value::Number(em)) = (&size, &indent) else {
+                unreachable!()
+            };
+            Update::Done(format!(
+                "样式检查完成。按全角字宽估算，最长样句约占 {} px。",
+                (longest + em) * px
+            ))
+        })
     })
 }
 
-#[cfg(target_arch = "wasm32")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use ratzilla::{DomBackend, ratatui::Terminal};
-    use std::{cell::RefCell, rc::Rc};
-    use web_sys::{
-        KeyboardEvent,
-        wasm_bindgen::{JsCast, closure::Closure},
-    };
-
-    // The backend replaces its inner grid on resize. Keep the input target
-    // outside that grid and force a repaint even if cell counts didn't change.
-    let window = web_sys::window().ok_or("no window")?;
-    let host = window
-        .document()
-        .and_then(|d| d.get_element_by_id("cellweft"))
-        .ok_or("missing host")?;
-    let mut terminal = Terminal::new(DomBackend::new_by_id("cellweft")?)?;
-    let mut form = settings();
-    let update = Rc::new(RefCell::new(
-        move |action: Option<Action>| -> std::io::Result<()> {
-            if let Some(action) = action {
-                if !form.dispatch(action) {
-                    return Ok(());
-                }
-            } else {
-                terminal.clear()?;
-            }
-            terminal.draw(|frame| cellweft_ratatui::render(frame, &form, TITLE, HELP))?;
-            Ok(())
-        },
-    ));
-    update.borrow_mut()(None)?;
-    let input = Rc::clone(&update);
-    let keydown = Closure::<dyn FnMut(KeyboardEvent)>::new(move |key: KeyboardEvent| {
-        if key.is_composing() || key.ctrl_key() || key.alt_key() || key.meta_key() {
-            return;
-        }
-        let action = match key.key().as_str() {
-            "ArrowDown" => Action::Next,
-            "ArrowUp" => Action::Previous,
-            "ArrowLeft" => Action::Decrease,
-            "ArrowRight" => Action::Increase,
-            " " => Action::Toggle,
-            _ => return,
-        };
-        key.prevent_default();
-        input.borrow_mut()(Some(action)).expect("render after input");
-    });
-    let resize = Closure::<dyn FnMut()>::new(move || {
-        update.borrow_mut()(None).expect("render after resize");
-    });
-    // Single-page demo: both handlers live for the lifetime of the document.
-    host.add_event_listener_with_callback("keydown", keydown.as_ref().unchecked_ref())
-        .map_err(|_| "keyboard listener")?;
-    keydown.forget();
-    window
-        .add_event_listener_with_callback("resize", resize.as_ref().unchecked_ref())
-        .map_err(|_| "resize listener")?;
-    resize.forget();
-    Ok(())
+    cellweft::run(settings())
 }

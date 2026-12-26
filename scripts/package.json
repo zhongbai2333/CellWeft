@@ -1,0 +1,11 @@
+{
+  "name": "cellweft-browser-tests",
+  "private": true,
+  "scripts": {
+    "test": "node test-web.cjs"
+  },
+  "devDependencies": {
+    "axe-core": "4.11.0",
+    "playwright": "1.66.1"
+  }
+}

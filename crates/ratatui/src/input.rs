@@ -1,0 +1,181 @@
+use cellweft_core::{
+    Action, Control, DialogKind, Editor, Intent, Motion, Reject, Session, Signal, Value,
+};
+
+/// Adapters discard operating system shortcuts before passing text to the editor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Key {
+    Char(char),
+    Ctrl(char),
+    Up,
+    Down,
+    Tab,
+    BackTab,
+    Backspace,
+    Delete,
+    Move(Motion, bool),
+    Enter,
+    Escape,
+    F1,
+    F2,
+    Paste(String),
+}
+
+#[derive(Default, Debug)]
+pub struct Input {
+    edit: Option<(String, Editor)>,
+    search: Option<Editor>,
+}
+
+impl Input {
+    pub fn editing(&self) -> Option<(&str, &Editor)> {
+        self.edit.as_ref().map(|(id, e)| (id.as_str(), e))
+    }
+    pub fn search(&self) -> Option<&Editor> {
+        self.search.as_ref()
+    }
+    pub fn in_text(&self) -> bool {
+        self.edit.is_some() || self.search.is_some()
+    }
+    pub fn selection(&self) -> Option<&str> {
+        self.edit
+            .as_ref()
+            .map(|(_, e)| e)
+            .or(self.search.as_ref())
+            .map(Editor::selected)
+            .filter(|s| !s.is_empty())
+    }
+    pub fn commit(&mut self, session: &mut Session) -> Result<(), Reject> {
+        if let Some((id, editor)) = &self.edit {
+            session.send(Intent::on(
+                id,
+                Action::Set(Value::Text(editor.text().to_owned())),
+            ))?;
+            self.edit = None;
+        }
+        Ok(())
+    }
+
+    /// A direct adapter action first commits pending edits. Escape in the
+    /// editor is handled separately so it can abandon a single draft.
+    pub fn issue(&mut self, s: &mut Session, intent: Intent) -> Result<Signal, Reject> {
+        self.commit(s)?;
+        let result = s.send(intent);
+        if matches!(result, Ok(Signal::BeginEdit)) {
+            let f = s.form().current().ok_or(Reject::NoFocus)?;
+            if let Control::Text { value, limit } = &f.control {
+                self.edit = Some((f.id.clone(), Editor::new(value, *limit)?));
+            }
+        }
+        if let Some(dialog) = s.dialog().filter(|d| d.kind == DialogKind::Palette) {
+            if self
+                .search
+                .as_ref()
+                .is_none_or(|e| e.text() != dialog.query)
+            {
+                self.search = Some(Editor::new(&dialog.query, 80)?);
+            }
+        } else {
+            self.search = None;
+        }
+        result
+    }
+
+    pub fn place_caret(&mut self, width: u16, col: u16, extend: bool) {
+        if let Some(editor) = self.edit.as_mut().map(|(_, e)| e).or(self.search.as_mut()) {
+            editor.move_to_column(width, col, extend);
+        }
+    }
+
+    pub fn key(&mut self, s: &mut Session, key: Key) -> Result<Signal, Reject> {
+        use Key::*;
+        if self.edit.is_some() {
+            match key {
+                Escape => {
+                    self.edit = None;
+                    return Ok(Signal::None);
+                }
+                Enter => {
+                    self.commit(s)?;
+                    return Ok(Signal::None);
+                }
+                Tab | BackTab | Up | Down | Ctrl('s') => self.commit(s)?,
+                _ => {
+                    Self::edit_key(&mut self.edit.as_mut().unwrap().1, key)?;
+                    return Ok(Signal::None);
+                }
+            }
+        }
+        if s.dialog().is_some() {
+            let intent = match key {
+                Escape => Intent::Back,
+                Enter => Action::Activate.into(),
+                Down | Tab => Action::Next.into(),
+                Up | BackTab => Action::Previous.into(),
+                _ if self.search.is_some() => {
+                    let editor = self.search.as_mut().unwrap();
+                    let before = editor.text().to_owned();
+                    Self::edit_key(editor, key)?;
+                    if before == editor.text() {
+                        return Ok(Signal::None);
+                    }
+                    Intent::Filter {
+                        query: editor.text().into(),
+                    }
+                }
+                Char(' ') => Action::Activate.into(),
+                _ => return Ok(Signal::None),
+            };
+            return self.issue(s, intent);
+        }
+        let intent = match key {
+            Char('q') | Ctrl('c') | Escape => Intent::Quit,
+            Ctrl('s') => Intent::Save,
+            Ctrl('r') => Intent::Discard,
+            Ctrl('z') => Intent::Undo,
+            Ctrl('y') => Intent::Redo,
+            Char('/') | Ctrl('p') => Intent::Palette,
+            Char('?') | F1 => Intent::Help,
+            F2 => Intent::CycleTheme,
+            Char('x') if s.progress().is_some() => Intent::CancelTask,
+            Down | Tab => Action::Next.into(),
+            Up | BackTab => Action::Previous.into(),
+            Move(Motion::Left, _) | Char('-') => Action::Decrease.into(),
+            Move(Motion::Right, _) | Char('+') => Action::Increase.into(),
+            Enter | Char(' ') => {
+                let f = s.form().current().ok_or(Reject::NoFocus)?;
+                match &f.control {
+                    Control::Choice { .. } => Intent::Select { id: f.id.clone() },
+                    Control::Stepper { .. } => Action::Increase.into(),
+                    _ => Action::Activate.into(),
+                }
+            }
+            Paste(text)
+                if matches!(
+                    s.form().current().map(|f| &f.control),
+                    Some(Control::Text { .. })
+                ) =>
+            {
+                self.issue(s, Action::Activate.into())?;
+                return self.key(s, Paste(text));
+            }
+            _ => return Ok(Signal::None),
+        };
+        self.issue(s, intent)
+    }
+    fn edit_key(e: &mut Editor, key: Key) -> Result<(), Reject> {
+        use Key::*;
+        match key {
+            Char(c) if !c.is_control() => e.insert(&c.to_string())?,
+            Paste(text) => e.insert(&text)?,
+            Move(m, extend) => e.move_cursor(m, extend),
+            Ctrl('a') => e.select_all(),
+            Ctrl('z') => e.undo(),
+            Ctrl('y') => e.redo(),
+            Backspace => e.delete(true),
+            Delete => e.delete(false),
+            _ => {}
+        }
+        Ok(())
+    }
+}

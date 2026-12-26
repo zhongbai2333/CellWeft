@@ -2,15 +2,8 @@
 name = "cellweft-settings"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-cellweft-core.workspace = true
-cellweft-ratatui.workspace = true
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-ratatui = { workspace = true, features = ["crossterm_0_29"] }
-
-[target.'cfg(target_arch = "wasm32")'.dependencies]
-ratzilla = "0.3.1"
-web-sys = { version = "0.3", features = ["Window", "Document", "Element", "EventTarget", "KeyboardEvent"] }
+cellweft.workspace = true

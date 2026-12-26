@@ -1,13 +1,23 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/ratatui", "examples/settings"]
+members = ["crates/core", "crates/ratatui", "crates/cellweft", "examples/settings", "examples/profile"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.90"
 publish = false
 
 [workspace.dependencies]
+cellweft = { path = "crates/cellweft" }
 cellweft-core = { path = "crates/core" }
 cellweft-ratatui = { path = "crates/ratatui" }
 ratatui = { version = "0.30.2", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+unicode-segmentation = "1.12"
+unicode-width = "0.2"
+
+[profile.release]
+strip = true
+lto = "thin"
