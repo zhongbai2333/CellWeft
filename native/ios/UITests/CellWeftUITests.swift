@@ -9,11 +9,18 @@ final class CellWeftUITests: XCTestCase {
         app.launch()
         XCUIDevice.shared.orientation = .portrait
         XCTAssertTrue(app.buttons["cw-save"].waitForExistence(timeout: 12))
+        waitForPortrait(app)
+        return app
+    }
+
+    @MainActor
+    private func waitForPortrait(_ app: XCUIApplication) {
+        let save = app.buttons["cw-save"]
         let portrait = expectation(for: NSPredicate { _, _ in
-            app.windows.firstMatch.frame.height > app.windows.firstMatch.frame.width
+            let window = app.windows.firstMatch.frame
+            return window.height > window.width && window.contains(save.frame) && save.isHittable
         }, evaluatedWith: app)
         wait(for: [portrait], timeout: 6)
-        return app
     }
 
     @MainActor
@@ -38,6 +45,7 @@ final class CellWeftUITests: XCTestCase {
         XCTAssertEqual(value.value as? String, "3 em")
         XCTAssertGreaterThan(title.frame.midX, value.frame.midX)
         XCUIDevice.shared.orientation = .portrait
+        waitForPortrait(app)
         app.buttons["cw-save"].tap()
         XCTAssertTrue(app.staticTexts["已保存到会话，退出后不保留"].waitForExistence(timeout: 3))
     }
@@ -51,6 +59,9 @@ final class CellWeftUITests: XCTestCase {
         app.buttons["cw-panel"].tap()
         XCTAssertTrue(app.staticTexts["cw-body"].label.contains("黑体"))
         app.buttons["cw-back"].tap()
+        let discard = app.buttons["cw-discard"]
+        XCTAssertGreaterThanOrEqual(discard.frame.height, 44)
+        XCTAssertGreaterThanOrEqual(discard.frame.width, 44)
         app.buttons["cw-discard"].tap()
         app.buttons["cw-pick-0"].tap()
         XCTAssertEqual(app.buttons["cw-font"].value as? String, "黑体")
@@ -126,8 +137,12 @@ final class CellWeftUITests: XCTestCase {
         XCTAssertTrue(left.isSelected)
         app.buttons["cw-undo"].tap()
         XCTAssertTrue(app.buttons["cw-align-center"].isSelected)
-        app.swipeUp()
-        app.buttons["cw-check"].tap()
+        let check = app.buttons["cw-check"]
+        let footer = app.buttons["cw-discard"]
+        if !check.isHittable || check.frame.maxY > footer.frame.minY { app.swipeUp() }
+        XCTAssertLessThanOrEqual(check.frame.maxY, footer.frame.minY)
+        XCTAssertTrue(check.isHittable)
+        check.tap()
         let done = app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "检查通过"))
         XCTAssertTrue(done.firstMatch.waitForExistence(timeout: 8))
     }

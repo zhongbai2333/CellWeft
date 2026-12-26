@@ -42,35 +42,12 @@ private struct MountedPage: View {
             Text(reason).padding()
         } else if let page = session.page {
             let theme = page.theme
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(spacing: 15) {
-                        masthead(page)
-                        if let layout = page.layout {
-                            BlockView(layout: layout, page: page)
-                        } else {
-                            GroupBoxView(title: "设置", theme: theme) {
-                                ForEach(page.form.nodes) { field in
-                                    FieldView(field: field, page: page).id(field.id)
-                                }
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 18).padding(.bottom, 20)
-                    .frame(maxWidth: 1100)
-                }
-                .onChange(of: session.jump) { target in
-                    guard let target else { return }
-                    if page.preferences.motion && !reduceMotion {
-                        withAnimation { proxy.scrollTo(target, anchor: .center) }
-                    } else {
-                        proxy.scrollTo(target, anchor: .center)
-                    }
-                    session.jump = nil
-                }
+            // Reserve the footer's actual height. Controls behind an inset
+            // could otherwise be exposed as tappable to accessibility clients.
+            VStack(spacing: 0) {
+                content(page)
+                footer(page)
             }
-            .frame(maxWidth: .infinity)
-            .safeAreaInset(edge: .bottom, spacing: 0) { footer(page) }
             .background(Color(rgb: theme.background).ignoresSafeArea())
             .foregroundStyle(Color(rgb: theme.foreground))
             .buttonStyle(AccentButton(color: Color(rgb: theme.accent)))
@@ -94,22 +71,61 @@ private struct MountedPage: View {
         }
     }
 
+    private func content(_ page: Page) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 15) {
+                    masthead(page)
+                    if let layout = page.layout {
+                        BlockView(layout: layout, page: page)
+                    } else {
+                        GroupBoxView(title: "设置", theme: page.theme) {
+                            ForEach(page.form.nodes) { field in
+                                FieldView(field: field, page: page).id(field.id)
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 18).padding(.bottom, 20)
+                .frame(maxWidth: 1100)
+            }
+            .onChange(of: session.jump) { target in
+                guard let target else { return }
+                if page.preferences.motion && !reduceMotion {
+                    withAnimation { proxy.scrollTo(target, anchor: .center) }
+                } else {
+                    proxy.scrollTo(target, anchor: .center)
+                }
+                session.jump = nil
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     private func masthead(_ page: Page) -> some View {
         let colors = page.theme
+        let header = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 4))
+            : AnyLayout(HStackLayout(spacing: 8))
         return VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Weave().fill(Color(rgb: colors.accent)).frame(width: 23, height: 23)
-                    .accessibilityHidden(true)
-                Text(page.brand).font(.system(.headline, design: .monospaced))
-                    .lineLimit(1).minimumScaleFactor(0.6)
-                Spacer(minLength: 0)
-                Button { session.send("cycle_theme") } label: {
-                    Text(colors.name).frame(minWidth: 44, minHeight: 44)
+            header {
+                HStack(spacing: 8) {
+                    Weave().fill(Color(rgb: colors.accent)).frame(width: 23, height: 23)
+                        .accessibilityHidden(true)
+                    Text(page.brand).font(.system(.headline, design: .monospaced))
+                        .lineLimit(1).minimumScaleFactor(0.6)
                 }
-                .accessibilityLabel("切换主题").accessibilityValue(colors.name)
-                .accessibilityIdentifier("cw-theme")
-                icon("magnifyingglass", "查找", "palette")
-                icon("questionmark.circle", "帮助", "help")
+                HStack(spacing: 8) {
+                    if !textSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    Button { session.send("cycle_theme") } label: {
+                        Text(colors.name).frame(minWidth: 44, minHeight: 44)
+                    }
+                    .accessibilityLabel("切换主题").accessibilityValue(colors.name)
+                    .accessibilityIdentifier("cw-theme")
+                    if textSize.isAccessibilitySize { Spacer(minLength: 0) }
+                    icon("magnifyingglass", "查找", "palette")
+                    icon("questionmark.circle", "帮助", "help")
+                }
             }
             .padding(.vertical, 5)
             Divider().overlay(Color(rgb: colors.line).opacity(0.5))
@@ -135,9 +151,18 @@ private struct MountedPage: View {
 
     private func icon(_ name: String, _ label: String, _ op: String) -> some View {
         Button { session.send(op) } label: {
-            Image(systemName: name).font(.body.weight(.medium)).frame(minWidth: 44, minHeight: 44)
+            Image(systemName: name).font(.body.weight(.medium))
+                .imageScale(textSize.isAccessibilitySize ? .small : .medium)
+                .frame(minWidth: 44, minHeight: 44)
         }
         .accessibilityLabel(label).accessibilityIdentifier("cw-\(op)")
+    }
+
+    private func footerButton(_ label: String, _ operation: String) -> some View {
+        Button { session.send(operation) } label: {
+            Text(label).frame(minWidth: 44, minHeight: 44)
+        }
+        .accessibilityIdentifier("cw-\(operation)")
     }
 
     private func footer(_ page: Page) -> some View {
@@ -155,17 +180,15 @@ private struct MountedPage: View {
                     if let task = page.task {
                         Text("\(task.name)  \(task.percent)%")
                         Spacer()
-                        Button("取消任务") { session.send("cancel_task") }.frame(minHeight: 44)
+                        footerButton("取消任务", "cancel_task")
                     } else {
                         Text(page.dirty && page.notice.text == "就绪" ? "有修改待保存" : page.notice.text)
                             .foregroundStyle(Color(rgb: status)).accessibilityIdentifier("cw-status")
                         Spacer(minLength: 3)
                         if page.canRetry {
-                            Button("重试") { session.send("retry") }.frame(minHeight: 44)
+                            footerButton("重试", "retry")
                         } else {
-                            Button("放弃修改") { session.send("discard") }
-                                .disabled(!page.dirty).frame(minHeight: 44)
-                                .accessibilityIdentifier("cw-discard")
+                            footerButton("放弃修改", "discard").disabled(!page.dirty)
                         }
                     }
                 }

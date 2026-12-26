@@ -218,14 +218,18 @@ private struct NumberSlider<Caption: View>: View {
     let value, minimum, maximum: Int
     let caption: Caption
     @EnvironmentObject private var session: Session
+    @Environment(\.dynamicTypeSize) private var textSize
     @State private var preview: Int?
     @State private var tracking = false
 
     var body: some View {
         let display = "\(preview ?? value) \(field.control.unit ?? "")"
-        HStack {
+        let row = textSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout())
+        row {
             caption
-            Spacer()
+            if !textSize.isAccessibilitySize { Spacer() }
             Button { session.field(field) } label: {
                 Text(display).monospacedDigit().frame(minWidth: 44, minHeight: 44)
             }
