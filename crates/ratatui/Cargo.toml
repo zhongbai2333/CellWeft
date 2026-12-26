@@ -1,0 +1,9 @@
+[package]
+name = "cellweft-ratatui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+cellweft-core.workspace = true
+ratatui.workspace = true

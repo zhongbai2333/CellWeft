@@ -1,0 +1,13 @@
+[workspace]
+resolver = "3"
+members = ["crates/core", "crates/ratatui", "examples/settings"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+cellweft-core = { path = "crates/core" }
+cellweft-ratatui = { path = "crates/ratatui" }
+ratatui = { version = "0.30.2", default-features = false, features = ["std"] }
