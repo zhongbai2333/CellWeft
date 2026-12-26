@@ -47,12 +47,12 @@ strip = true
 # Embed distinct captions and IDs in each artifact. This measures the cost of
 # additional fields, not one unchanged executable with a runtime switch.
 SOURCE = r'''
-#[cfg(feature="headless")]
+#[cfg(any(feature="headless", feature="desktop"))]
 use cellweft_core::*;
 #[cfg(feature="host")]
 use cellweft::*;
 
-#[cfg(any(feature="headless", feature="host"))]
+#[cfg(any(feature="headless", feature="host", feature="desktop"))]
 fn app() -> Session {
     let mut fields = vec![
         Field::text("name", "标签", "晴", 20),
@@ -71,6 +71,9 @@ fn app() -> Session {
 #[cfg(feature="host")]
 fn main() { cellweft::run(app()).unwrap(); }
 
+#[cfg(feature="desktop")]
+fn main() { cellweft_egui::run(app(), None).unwrap(); }
+
 #[cfg(feature="headless")]
 fn main() {
     let mut state = app();
@@ -81,7 +84,7 @@ fn main() {
     println!("{}", serde_json::to_string(&state.screen(0)).unwrap());
 }
 
-#[cfg(not(any(feature="headless", feature="host")))]
+#[cfg(not(any(feature="headless", feature="host", feature="desktop")))]
 fn main() { println!("标记管理"); }
 '''
 
@@ -108,15 +111,23 @@ def site_sizes(directory):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--web", action="store_true", help="also build and bundle the independent consumer")
+    parser.add_argument("--desktop", action="store_true", help="also link egui for 5, 100 and 1000 fields")
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     results = {"compiler": run(ROOT, "rustc", "-Vv").decode().strip(), "sizes_bytes": {}}
     with tempfile.TemporaryDirectory(prefix="cw-consumer-") as tmp:
         project = Path(tmp)
         (project / "src").mkdir()
-        (project / "Cargo.toml").write_text(PACKAGE.format(
+        cargo = PACKAGE.format(
             host=json.dumps(str(HOST), ensure_ascii=False), core=json.dumps(str(CORE), ensure_ascii=False)
-        ), encoding="utf-8")
+        )
+        if args.desktop:
+            path = json.dumps(str(ROOT / "native/desktop"), ensure_ascii=False)
+            cargo = cargo.replace("[features]", '[features]\ndesktop = ["dep:cellweft-core", "dep:cellweft-egui"]')
+            cargo = cargo.replace("[dependencies]", f"[dependencies]\ncellweft-egui = {{ path = {path}, optional = true }}")
+        else:
+            cargo = cargo.replace("[features]", "[features]\ndesktop = []")
+        (project / "Cargo.toml").write_text(cargo, encoding="utf-8")
         shutil.copy(ROOT / "Cargo.lock", project)
         main_rs = project / "src/main.rs"
         main_rs.write_text(source(5), encoding="utf-8")
@@ -124,9 +135,16 @@ def main():
         run(project, "cargo", "metadata", "--offline", "--format-version=1")
         exe = TARGET / "release" / ("cw-consumer.exe" if os.name == "nt" else "cw-consumer")
         common_assets = None
-        for feature, count in [("", 0), ("headless", 5), ("host", 5), ("clipboard", 5), ("clipboard", 100), ("clipboard", 1000)]:
-            if count > 5:
+        cases = [("", 0), ("headless", 5), ("host", 5)]
+        for count in (5, 100, 1000):
+            cases.append(("clipboard", count))
+            if args.desktop:
+                cases.append(("desktop", count))
+        current_count = 5
+        for feature, count in cases:
+            if count > current_count:
                 main_rs.write_text(source(count), encoding="utf-8")
+                current_count = count
             flags = ["--features", feature] if feature else []
             run(project, "cargo", "build", "--release", "--locked", "--offline", *flags)
             tag = (feature or "empty") + "-" + str(count)
@@ -138,7 +156,7 @@ def main():
             if feature == "headless":
                 screen = json.loads(run(project, exe, '{"op":"field","id":"limit","action":{"type":"increase"}}'))
                 assert screen["form"]["nodes"][2]["control"]["value"] == 4
-            elif feature:
+            elif feature in ("host", "clipboard"):
                 screen = json.loads(run(project, exe, "--snapshot", "--memory"))
                 assert len(screen["form"]["nodes"]) == count
                 data = subprocess.check_output([exe, "--memory", "--linear"], input=b"go limit\n+\nsave\nq\n")

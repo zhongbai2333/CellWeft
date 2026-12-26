@@ -1,0 +1,262 @@
+#!/usr/bin/env python3
+"""Create a standalone consumer. The generated hosts reference this checkout."""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+NATIVE = ROOT / "native"
+
+CARGO = """[package]
+name = "cw-@id"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+resolver = "3"
+
+[lib]
+name = "cellweft_mobile"
+
+[[bin]]
+name = "@id"
+path = "src/terminal.rs"
+required-features = ["terminal"]
+
+[[bin]]
+name = "@id-desktop"
+path = "src/desktop.rs"
+required-features = ["desktop"]
+
+[features]
+default = ["terminal"]
+terminal = ["dep:cellweft"]
+desktop = ["dep:cellweft-egui"]
+mobile = ["dep:cellweft-bridge"]
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[dependencies]
+"""
+
+PAGE = '''//! Edit this function to change all hosts.
+use cellweft_core::prelude::*;
+
+pub fn page() -> Session {
+    let content = columns([
+        section(
+            "显示",
+            [
+                Field::slider("scale", "缩放", 100, 75, 150, "%"),
+                Field::switch("wrap", "自动换行", true),
+            ],
+        ),
+        section(
+            "偏好",
+            [
+                Field::text("label", "名称", "清晨", 30),
+                Field::segmented(
+                    "align",
+                    "对齐",
+                    "start",
+                    [("start", "靠左"), ("end", "靠右")],
+                ),
+            ],
+        ),
+    ]);
+    Session::page("@id", "阅读偏好", content)
+        .expect("valid page")
+        .brand("@id")
+        .subtitle("试着改一个控件，再换个平台运行。")
+}
+
+#[cfg(feature = "mobile")]
+fn application(id: &str) -> Option<Session> {
+    (id == "@id").then(page)
+}
+
+#[cfg(feature = "mobile")]
+cellweft_bridge::export!(application);
+'''
+
+RUNNER = r'''#!/bin/sh
+set -eu
+CDPATH='' cd -P -- "$(dirname "$0")"
+kit=$(CDPATH='' cd -P -- @kit && pwd)
+export CW_APP_ROOT=$PWD
+case "${CARGO_TARGET_DIR:-}" in
+    "") CARGO_TARGET_DIR=$PWD/target ;;
+    /*) ;;
+    *) CARGO_TARGET_DIR=$PWD/$CARGO_TARGET_DIR ;;
+esac
+export CARGO_TARGET_DIR
+mode=${1:-terminal}
+if [ "$#" -gt 0 ]; then shift; fi
+if [ ! -f Cargo.lock ]; then cargo generate-lockfile; fi
+case "$mode" in
+    terminal) exec cargo run --locked --bin @id -- "$@" ;;
+    desktop) exec cargo run --locked --no-default-features --features desktop --bin @id-desktop ;;
+    web)
+        CARGO_PROFILE_RELEASE_STRIP=none cargo build --locked --release --target wasm32-unknown-unknown --bin @id
+        "$kit/scripts/bundle-web.sh" "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/@id.wasm" "$PWD/target/site" "$PWD/Cargo.lock"
+        echo "python3 scripts/preview.py"
+        ;;
+    android) exec "$kit/scripts/build-android.sh" "$@" ;;
+    ios)
+        "$kit/scripts/build-ios.sh"
+        echo "Open native/ios/CellWeftDemo.xcodeproj"
+        ;;
+    *) echo "Usage: ./cw terminal|desktop|web|android|ios" >&2; exit 2 ;;
+esac
+'''
+
+GUIDE = """# @id
+
+只需修改 [src/lib.rs](src/lib.rs) 中的页面。终端和 Web 使用同一个入口，桌面单独开启 egui，移动端共用导出的 Rust 工厂。
+
+```sh
+./cw terminal --memory
+./cw terminal --accessible --memory
+./cw desktop
+./cw web
+python3 scripts/preview.py
+./cw android
+./cw ios
+```
+
+首次运行生成 Cargo.lock，建议提交到应用自己的仓库。编译器和 SDK 要求见 [CellWeft 平台说明](@source/docs/PLATFORMS.md)。
+Android 的工程位于 native/android，iOS 构建完成后打开 native/ios/CellWeftDemo.xcodeproj。
+移动端工程是可自由修改的外壳。应用名、标识、签名和图标由你决定。
+请保留此项目与 CellWeft 源码的相对位置，生成的工程通过本地路径依赖框架。
+"""
+
+def relative(target, base):
+    return Path(os.path.relpath(target, base)).as_posix()
+
+
+def generate(out, dest, name):
+    def write(path, source):
+        file = out / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(source.replace("@id", name), encoding="utf-8")
+
+    def copy(path):
+        (out / path).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(ROOT / path, out / path)
+
+    manifest = CARGO
+    for package, path in [
+        ("cellweft-core", "crates/core"), ("cellweft", "crates/cellweft"),
+        ("cellweft-egui", "native/desktop"), ("cellweft-bridge", "native/bridge"),
+    ]:
+        dep = json.dumps(relative(ROOT / path, dest), ensure_ascii=False)
+        optional = "" if package == "cellweft-core" else ", optional = true"
+        manifest += f"{package} = {{ path = {dep}{optional} }}\n"
+    write("Cargo.toml", manifest)
+    write("src/lib.rs", PAGE)
+    write("src/terminal.rs", '''fn main() -> Result<(), Box<dyn std::error::Error>> {
+    cellweft::run(cellweft_mobile::page())
+}
+''')
+    write("src/desktop.rs", '''#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let session = cellweft_mobile::page();
+    let file = cellweft_egui::default_file(session.id())?;
+    cellweft_egui::run(session, Some(file))?;
+    Ok(())
+}
+''')
+    kit = relative(ROOT, dest)
+    write("cw", RUNNER.replace("@kit", shlex.quote(kit)))
+    (out / "cw").chmod(0o755)
+    copy("scripts/preview.py")
+    copy(".gitattributes")
+    write("README.md", GUIDE.replace("@source", kit.replace(" ", "%20")))
+    write(".gitignore", (ROOT / ".gitignore").read_text() + "/native/ios/GeneratedKit/\n")
+
+    # Only the application shells belong to the new app. Compose code is
+    # compiled from the shared module, Swift sources are refreshed by build-ios.
+    uid = "dev.cellweft.app" + name
+    android = Path("native/android")
+    for path in ["build.gradle", "gradle.properties", "gradlew", "gradlew.bat",
+                 "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties",
+                 "app/src/main/res/drawable/cellweft.xml", "app/src/main/res/xml/data_extraction_rules.xml"]:
+        copy(android / path)
+    lib = relative(NATIVE / "android/cellweft", dest / android).replace("'", "\\'")
+    settings = (ROOT / android / "settings.gradle").read_text()
+    write(android / "settings.gradle", settings + f"project(':cellweft').projectDir = file('{lib}')\n")
+    app = android / "app"
+    gradle = (ROOT / app / "build.gradle").read_text().replace("dev.cellweft.demo", uid)
+    write(app / "build.gradle", "".join(line for line in gradle.splitlines(True)
+          if not line.lstrip().startswith(("testInstrumentationRunner", "androidTestImplementation", "debugImplementation"))))
+    xml = (ROOT / app / "src/main/AndroidManifest.xml").read_text()
+    write(app / "src/main/AndroidManifest.xml", xml.replace('android:label="CellWeft"', 'android:label="@id"'))
+    activity = (ROOT / app / "src/main/java/dev/cellweft/demo/MainActivity.kt").read_text()
+    activity = re.sub(r"        val page = .*", '        val page = "@id"', activity)
+    write(app / "src/main/java" / uid.replace(".", "/") / "MainActivity.kt",
+          activity.replace("dev.cellweft.demo", uid))
+    ios = Path("native/ios")
+    project = ios / "CellWeftDemo.xcodeproj"
+    copy(project / "xcshareddata/xcschemes/CellWeftDemo.xcscheme")
+    for asset in (ROOT / ios / "Demo/Assets.xcassets").rglob("*"):
+        if asset.is_file() and asset.suffix in (".json", ".png"):
+            copy(asset.relative_to(ROOT))
+    pbx = (ROOT / project / "project.pbxproj").read_text()
+    write(project / "project.pbxproj", pbx.replace("dev.cellweft.demo", uid)
+          .replace('relativePath = ".";', 'relativePath = "GeneratedKit";')
+          .replace("DisplayName = CellWeft;", "DisplayName = @id;"))
+    write(ios / "Demo/CellWeftDemo.swift", '''import SwiftUI
+import CellWeft
+
+@main
+struct Application: App {
+    var body: some Scene {
+        WindowGroup { CellWeftView(page: "@id") }
+    }
+}
+''')
+    write(ios / "UITests/CellWeftUITests.swift", '''import XCTest
+
+final class CellWeftUITests: XCTestCase {
+    @MainActor
+    func testPage() {
+        let app = XCUIApplication()
+        app.launch()
+        XCTAssertTrue(app.buttons["cw-save"].waitForExistence(timeout: 12))
+    }
+}
+''')
+
+
+def main():
+    parser = argparse.ArgumentParser(description="生成独立的 CellWeft 多端应用，使用本机框架源码")
+    parser.add_argument("path", type=Path, help="新项目目录，不允许覆盖已有目录")
+    parser.add_argument("--id", default="reader", help="小写字母开头的应用标识")
+    args = parser.parse_args()
+    if not re.fullmatch("[a-z][a-z0-9]{0,31}", args.id):
+        parser.error("--id 需要 1 到 32 个小写字母或数字，以字母开头")
+    dest = args.path.expanduser().absolute()
+    if dest.exists() or dest.is_symlink():
+        parser.error(f"目录已存在，未做修改 {dest}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    # Cargo resolves path dependencies from the physical directory. Bind the
+    # template to that same directory even when its parent is a symlink.
+    dest = dest.parent.resolve() / dest.name
+    with tempfile.TemporaryDirectory(dir=dest.parent) as temp:
+        stage = Path(temp) / "app"
+        generate(stage, dest, args.id)
+        stage.rename(dest)
+    print(f"已创建 {dest}\n编辑 src/lib.rs，在项目目录执行 ./cw desktop")
+
+
+if __name__ == "__main__":
+    main()

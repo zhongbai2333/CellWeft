@@ -6,16 +6,16 @@ from pathlib import Path
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT = ROOT / "docs/DEPENDENCIES.md"
 
 
-def render():
-    info = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"], cwd=ROOT)
+def render(gui=False):
+    workspace = ROOT / "native" if gui else ROOT
+    info = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"], cwd=workspace)
     packages = [p for p in json.loads(info)["packages"] if p["source"] is not None]
     lines = [
-        "# 第三方依赖清单",
+        "# GUI 第三方依赖清单" if gui else "# 第三方依赖清单",
         "",
-        "本页由 `python3 scripts/dependencies.py` 读取工作区锁文件生成。使用 `--check` 检查漂移。",
+        "本页由 `python3 scripts/dependencies.py" + (" --gui" if gui else "") + "` 读取工作区锁文件生成。使用 `--check` 检查漂移。",
         "保留依赖作者填写的许可表达式。清单涵盖可选功能、各目标平台和开发工具，具体产物按构建目标裁剪。",
         "CellWeft 自身的许可证待项目所有者决定。公开分发前还需要核对所选许可和随包声明。",
         "",
@@ -28,6 +28,15 @@ def render():
         name, version = pkg["name"], pkg["version"]
         license_id = pkg["license"] or "待核对"
         lines.append(f"| [{name}](https://crates.io/crates/{name}/{version}) | {version} | `{license_id}` |")
+    if gui:
+        lines.extend([
+            "", "## 平台组件", "",
+            "以上为 native/Cargo.lock 对应的 Rust 包。Android 还使用 Gradle、Kotlin 和 AndroidX。",
+            "具体版本见[构建工具](../native/android/build.gradle)、[界面库](../native/android/cellweft/build.gradle)和[应用工程](../native/android/app/build.gradle)。",
+            "在 native/android 中运行 `./gradlew :app:dependencies --configuration releaseRuntimeClasspath` 查看解析后的运行依赖。",
+            "iOS [Swift 包](../native/ios/Package.swift)只使用 Apple 平台框架和本地构建的 Rust 静态库。",
+        ])
+        return "\n".join(lines) + "\n"
     browser = json.loads((ROOT / "scripts/package-lock.json").read_text(encoding="utf-8"))
     lines.extend([
         "", "## 浏览器测试工具", "",
@@ -45,13 +54,15 @@ def render():
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--gui", action="store_true", help="inspect the separate native workspace")
     args = parser.parse_args()
-    expected = render()
+    output = ROOT / "docs" / ("GUI-DEPENDENCIES.md" if args.gui else "DEPENDENCIES.md")
+    expected = render(args.gui)
     if args.check:
-        if OUTPUT.read_text(encoding="utf-8") != expected:
-            raise SystemExit("Update inventory with python3 scripts/dependencies.py")
+        if output.read_text(encoding="utf-8") != expected:
+            raise SystemExit("Update inventory with python3 scripts/dependencies.py" + (" --gui" if args.gui else ""))
     else:
-        OUTPUT.write_text(expected, encoding="utf-8")
+        output.write_text(expected, encoding="utf-8")
 
 
 if __name__ == "__main__":

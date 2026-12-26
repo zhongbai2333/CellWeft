@@ -1,43 +1,69 @@
 # CellWeft
 
-用一份 Rust 定义驱动终端 TUI、浏览器和线性文本界面。应用只写字段、校验、按钮和预览。键盘、鼠标、触摸和逐行命令共享相同的状态与动作。
+用一份 Rust 页面定义驱动终端、浏览器、桌面和手机。字段、布局、校验、撤销、任务和主题写一次。桌面用 egui，Android 用 Kotlin 与 Jetpack Compose，iOS 用 SwiftUI。三个 GUI 均在本机进程中运行，无需 WebView 或 Chromium。
 
-**本地试用版** · Rust 1.90+ · 两个离线示例 · 无需业务服务器
+**本地开发试用版** · Rust 1.90+ · 三个离线示例 · 无需业务服务器
 
-[接入教程](docs/GUIDE.md) · [架构说明](docs/ARCHITECTURE.md) · [桌面、手机与体积评估](docs/PLATFORMS.md) · [验证结果](docs/VERIFICATION.md) · [无障碍验收](docs/ACCESSIBILITY.md) · [路线图](docs/ROADMAP.md)
+[写第一个应用](docs/GUIDE.md) · [构建各平台与体积实测](docs/PLATFORMS.md) · [架构](docs/ARCHITECTURE.md) · [验证记录](docs/VERIFICATION.md) · [无障碍](docs/ACCESSIBILITY.md) · [路线图](docs/ROADMAP.md)
 
-![阅读样式，浏览器语义表单](docs/images/desktop-form.png)
+![排版工作台在 egui 中的双栏布局](docs/images/studio-egui.png)
 
-[同一份设置的字符视图](docs/images/desktop-tui.png) · [手机表单](docs/images/mobile-form.png) · [手机字符视图与触控栏](docs/images/mobile-tui.png)
+| Android · Compose | iOS · SwiftUI | 手机浏览器 |
+|:---:|:---:|:---:|
+| ![Android 模拟器](docs/images/studio-android.png) | ![iPhone 模拟器](docs/images/studio-ios.png) | ![浏览器触摸表单](docs/images/studio-touch.png) |
+
+[浏览器宽屏布局](docs/images/studio-web.png) · [同一页的字符视图](docs/images/studio-grid.png) · [手机字符视图与触控栏](docs/images/mobile-tui.png)
 
 ## 先试一分钟
 
-在仓库根目录运行。`--memory` 只保存到当前会话，退出后不保留。
+在仓库根目录选择一条命令。加 `--memory` 只保存到当前会话。
 
 ```sh
-cargo run --locked -p cellweft-settings -- --memory
+cargo run --locked --manifest-path native/Cargo.toml -p cellweft-egui --example studio -- --memory
+cargo run --locked -p cellweft-studio -- --memory
+cargo run --locked -p cellweft-studio -- --accessible --memory
 ```
 
-按右键把首行缩进调到 3，再按 `v` 看纯文本预览。按 Esc 返回，输入 `/方案名称` 并回车定位，再按回车编辑。按 Ctrl+S 保存，按 `q` 退出。终端至少需要 24 列、6 行，建议 80 × 24 或更大。
+把正文字号调到 30 px 试着保存。标题为 26 px 时，页面会提示需要增大标题。将标题改到 36 px，查看预览，再保存。缩窄窗口或转动手机时，正文和标题会在左右并排与上下排列之间切换。字段 ID、编辑历史和已提交的值保持不变。
 
-| 目的 | 命令 |
-|---|---|
-| 大触控栏、点按与滑动 | `cargo run --locked -p cellweft-settings -- --memory --touch` |
-| 线性模式与读屏操作 | `cargo run --locked -p cellweft-settings -- --memory --accessible` |
-| 体验校验、取消、失败和重试 | `cargo run --locked -p cellweft-profile -- --memory` |
-| 查看当前语义快照 | `cargo run --locked -p cellweft-settings -- --memory --snapshot` |
-| 已构建网页，直接预览 | `python3 scripts/preview.py` |
-| 直接打开浏览器字符视图 | `python3 scripts/preview.py --grid` |
+- **桌面**　点击数字可精确输入。Ctrl/⌘+K 查找，Ctrl/⌘+S 保存，Ctrl/⌘+Z 撤销，F1 帮助，F2 换主题。启动参数 `--app settings` 或 `--app profile` 可切换示例。在 macOS 可用 `./scripts/package-macos.sh` 生成双击打开的应用。
+- **Android**　准备 JDK、SDK 与 NDK 后执行 `./scripts/build-android.sh :app:assemblePreview`。本地签名的预览包位于 `native/android/app/build/outputs/apk/preview/app-preview.apk`。
+- **iOS**　在安装 Xcode 的 Mac 上运行 `./scripts/build-ios.sh`，打开 [CellWeftDemo.xcodeproj](native/ios/CellWeftDemo.xcodeproj)，选择模拟器运行。真机需要自行配置签名。具体工具链见[平台说明](docs/PLATFORMS.md)。
+- **终端**　↑ ↓ 或 Tab 导航，← → 调整，回车操作，`/` 查找，`v` 预览，Ctrl+S 保存，`q` 退出。F6 携带当前值转入线性模式。需要至少 24 列、6 行。触屏终端可加 `--touch`，要求终端模拟器转发指针报告。
+- **线性模式**　`--accessible` 与 `--linear` 等效。标准输入或输出被重定向时自动启用。输入 `?` 查看帮助，空行重读，`list` 列出项目，`go indent` 定位，`set 3` 修改，`view` 预览，`back` 返回，`save` 保存，`q` 退出。输出只追加文字。
+- **浏览器**　默认使用语义表单。点“字符视图”切到与终端相同的字符绘制，Esc 返回。两个视图共用当前会话和编辑草稿。手机支持触控按钮、软键盘和双指缩放。
 
-个人资料示例中，填写显示名称与用户名 `guest`，执行“检查用户名”。待检查失败后换成 `meadow_2` 重试。它只使用内置保留名称表。阅读样式示例可调整缩进、字体、标题和目录，预览为纯文本示意。两者均无业务网络请求。
+## 写自己的页面
 
-## 三种入口
+```sh
+python3 scripts/new-app.py ../MyReader --id reader
+cd ../MyReader
+./cw desktop
+```
 
-**终端。** ↑ ↓ 或 Tab 和 Shift+Tab 导航，← → 调整，空格或回车操作。`/` 查找字段与命令，`?` 帮助，F2 切换主题，`x` 取消任务。Ctrl+Z 和 Ctrl+Y 撤销与重做，Ctrl+R 放弃修改，F6 携带当前值转入线性模式。编辑中的 Esc 只取消本次输入。`--no-motion` 关闭动画。支持鼠标报告的终端可用 `--touch`，检测到 Termux 环境时自动开启，可用 `--no-touch` 关闭。
+编辑新项目的 `src/lib.rs`。一个可重复使用的分组就是一个返回 `Block` 的函数。
 
-**线性文本。** `--linear` 与 `--accessible` 等效。标准输入或输出重定向时自动使用逐行模式。输入 `?` 查看帮助，空行重读，`list` 列出项目，`go indent` 定位，`set 3` 修改，`view` 预览，`back` 返回，`save` 保存，`q` 退出。输出只追加文字，没有光标重绘。
+```rust
+use cellweft_core::prelude::*;
 
-**浏览器。** 默认是带标签、帮助、错误和状态通知的 HTML 控件。点“字符视图”切到终端同款绘制，Esc 返回表单。两个视图保留同一份草稿和焦点。手机提供加减键、数字键盘和字符模式操作栏。滑动只移动焦点，保留页面滚动和双指缩放。可直接访问 [阅读样式](http://127.0.0.1:8080/)、[字符视图](http://127.0.0.1:8080/?view=grid) 或 [个人资料](http://127.0.0.1:8080/profile/)，需先启动本机预览。
+fn paragraph() -> Block {
+    section("正文", [
+        Field::slider("size", "正文字号", 18, 12, 32, "px"),
+        Field::stepper("indent", "首行缩进", 2, 0, 4, "em"),
+    ])
+}
+
+pub fn page() -> Session {
+    Session::page("reader", "排版", columns([
+        paragraph(),
+        section("标题", [Field::switch("bold", "加粗", true)]),
+    ])).expect("valid page").brand("书房")
+}
+```
+
+替换页面时保留文件末尾的移动端工厂。`./cw terminal`、`./cw web`、`./cw desktop`、`./cw android`、`./cw ios` 使用同一页面。生成的工程通过相对路径依赖这个仓库。详见[接入教程](docs/GUIDE.md)。
+
+三个示例的业务代码都在 [examples/catalog](examples/catalog/src)。[排版工作台](examples/catalog/src/studio.rs)演示响应式分栏、跨字段校验和版式检查。[阅读样式](examples/catalog/src/settings.rs)演示原有扁平表单。[个人资料](examples/catalog/src/profile.rs)用 `guest` 触发检查失败，改为 `meadow_2` 可重试。预览为纯文本示意，未实现 EPUB 导出，未接入下载器。
 
 ## 从源码构建 Web
 
@@ -47,32 +73,25 @@ cargo run --locked -p cellweft-settings -- --memory
 rustup target add wasm32-unknown-unknown
 cargo install wasm-bindgen-cli --version 0.2.131 --locked
 ./scripts/build-web.sh
-python3 scripts/preview.py
+python3 scripts/preview.py --studio
 ```
 
-`target/site` 可以直接部署为静态目录。预览脚本只监听本机回环地址，Ctrl+C 停止。另有 `--no-open`、`--profile` 和 `--port 0`。运行网页本身不需要 Node.js。自有项目如何打包见[接入教程](docs/GUIDE.md)。
+`target/site` 可作为静态目录部署，网页运行无需 Node.js。预览仅监听本机，Ctrl+C 停止。可以加 `--grid`、`--profile`、`--no-open` 或 `--port 0`。默认端口下可打开[排版工作台](http://127.0.0.1:8080/studio/)、[字符视图](http://127.0.0.1:8080/studio/?view=grid)、[阅读样式](http://127.0.0.1:8080/)与[个人资料](http://127.0.0.1:8080/profile/)。
 
-## 组装本机试用目录
+macOS 和 Linux 构建完 Web 后，还可以运行 `cargo build --locked --release --workspace` 和 `python3 scripts/package-demo.py`。`dist/` 下会生成终端和 Web 试用目录，含三个程序和八个启动脚本。macOS 可双击 `.command` 文件。
 
-macOS 和 Linux 在完成 Web 构建后，还可把两个终端程序、静态网页和六个启动脚本放在一起。组装后试用无需再安装 Rust、Wasm 工具链或 Node.js。Web 入口仍需 Python 3 和浏览器。
+## 数据与验证
 
-```sh
-cargo build --locked --release --workspace
-python3 scripts/package-demo.py
-```
-
-生成目录在 `dist/` 下，macOS 可双击 `.command` 文件。网页两个入口选其一即可，打开后从右上角切换视图。终端示例默认走内存模式。再次组装可给脚本传一个新目录。此目录仅供本机试用。
-
-## 保存与测试
-
-省略 `--memory` 后，默认在 `XDG_CONFIG_HOME`、`APPDATA` 或 `~/.config` 下保存 `cellweft/<应用ID>.json`，也可用 `--state PATH` 指定。浏览器使用当前来源的 localStorage。两边互不自动同步。存储是本地明文，示例请用测试数据。加载失败或检测到外部修改时保留原内容。
+终端和 egui 默认共用 `XDG_CONFIG_HOME`、`APPDATA` 或 `~/.config` 下的 `cellweft/<应用ID>.json`，支持 `--state PATH`。浏览器使用当前来源的 localStorage。手机各自写入应用私有目录。各设备之间不自动同步。存储为本地明文，勿使用真实凭证。遇到损坏或外部修改时保留原内容。
 
 ```sh
 ./scripts/check.sh
-./scripts/check.sh --web
 ./scripts/check.sh --browser chromium webkit
+./scripts/check-gui.sh
+./scripts/check-gui.sh android
+./scripts/check-gui.sh ios
 ```
 
-[复现说明](docs/VERIFICATION.md)包含环境准备、跨目标检查、浏览器依赖与体积测量。读屏需要人工验收。桌面 GUI 和原生手机端仍在可行性评估阶段。项目独立于下载器，未接入任何下游应用。
+终端和 Web 的构建不依赖图形工作区。移动验证需要平台 SDK。详情见[复现步骤](docs/VERIFICATION.md)。真实读屏和手机输入法仍需人工验收。
 
-工作名 CellWeft。各包使用 `publish = false`，API 未冻结。对外发布与项目许可证尚未确定。[第三方依赖清单](docs/DEPENDENCIES.md)
+项目名和 API 尚未冻结，各包使用 `publish = false`。许可证及对外发布由项目所有者决定。[基础依赖清单](docs/DEPENDENCIES.md) · [GUI 依赖清单](docs/GUI-DEPENDENCIES.md)

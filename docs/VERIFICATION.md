@@ -1,75 +1,86 @@
-# 开发试用版验证记录
+# 多平台开发版验证记录
 
-本次验证在 Apple Silicon macOS 27.4 上执行。使用 Rust 1.98.0、Ratatui 0.30.2、Crossterm 0.29.0、Ratzilla 0.3.1、wasm-bindgen 0.2.131，另用 Rust 1.90.0 复核最低声明版本。额外工具链、模拟器和构建实验均隔离在本次验证环境。
+本轮在 Apple Silicon Mac 上构建。主工具链为 Rust 1.98.0、Xcode 27.2、JDK 21、Android SDK 36 和 NDK r26b，另用 Rust 1.90.0 复核声明的最低版本。下面将实际窗口、虚拟机、模拟器、兼容层和编译检查分开记录。
 
-## 结论与证据
+## 本轮结果
 
-| 环境 | 做了什么 | 结论 |
-|---|---|---|
-| 本机 Rust | `cargo test --locked --workspace`，包含 1 个文档测试 | 30 个通过。另通过格式、Clippy 拒绝警告、无默认功能构建检查与 rustdoc 警告检查 |
-| Rust 1.90.0 | 本机工作区测试、Wasm 工作区 `cargo check` | 30 个测试通过，目标检查通过 |
-| macOS 进程 | 调试与 release 的两个示例。管道、伪终端、保存重载、冲突、鼠标、触控、F6、退出恢复终端 | 通过，覆盖 6 组宿主检查 |
-| Linux x86-64 | musl 静态构建，QEMU TCG 离线启动 Alpine 内核 6.18.60-0-virt，执行编译出的测试程序及两个示例的线性模式 | 29 个非文档测试通过，中文和 emoji 保存、重载通过。未验证 Linux 图形终端的实际渲染 |
-| Linux GNU | x86-64 和 ARM64 的工作区含测试目标 | `cargo check` 通过 |
-| Windows | MSVC x86-64 目标检查，LLVM-MinGW 下 x86-64 与 ARM64 的 gnullvm 目标链接两个示例 | 4 个 PE 可执行文件链接成功。该交叉构建引用 `libunwind.dll`，未做分发包与 Windows 实机运行 |
-| 浏览器 | Chromium 158.0.8127.37 与 Playwright WebKit 27.2，Playwright 1.66.1 和 axe-core 4.11.0 | 每个引擎各通过 8 组场景。所审计的页面状态无 axe 违规项 |
-| iOS Safari | Xcode 27.2，iPhone 16 Pro 模拟器，iOS 27.2，XCUITest 操作 Safari | 通过点按、数字键盘、取消编辑、上滑、搜索、确认弹窗、横竖屏和底部输入框可见性检查 |
-| iOS / Android Rust | `aarch64-apple-ios`、`aarch64-apple-ios-sim`、`aarch64-linux-android` | 仅 `cellweft-core` 目标检查通过，未构建原生 App |
-| 独立应用 | 将[教程示例](GUIDE.md)放到工作区外的独立 Cargo 包，路径依赖当前框架，构建并打包 | 线性设置行宽为 42，Chromium 与 WebKit 验证错误定位、按钮、面板、窄屏字符视图与保存 |
-| 体积 | 独立项目分别构建空程序、纯核心与 JSON、带或不带系统剪贴板的宿主及 5、100、1,000 项表单 | [测量方法和完整结果](PLATFORMS.md) |
-| 本机试用目录 | macOS ARM64 上用 [package-demo.py](../scripts/package-demo.py) 组装后，在其他工作目录调用六个启动脚本，再运行完整的原生进程测试 | 通过。网页入口关闭自动打开选项，由 Chromium 访问本机临时端口，修改并保存后切到第二个示例 |
+| 环境 | 验证方式与结论 |
+|---|---|
+| 基础 Rust 工作区 | 36 项测试通过，含文档示例。通过 rustfmt、Clippy 拒绝警告、无默认功能检查、rustdoc 拒绝警告与 Wasm 构建检查 |
+| GUI Rust 工作区 | 6 项 egui 测试与 4 项 C 接口测试通过。通过 rustfmt、所有功能的 Clippy 和 rustdoc。包含真正的 egui 帧、指针与键盘事件 |
+| 最低 Rust 1.90.0 | 两个工作区合计 46 项测试通过。Wasm 基础工作区、iOS 和 Android ARM64 的移动运行库目标检查通过 |
+| macOS 终端 | 调试、release 和打包后执行 8 组进程测试，覆盖管道、伪终端、粘贴、鼠标、触摸、窗口缩放、保存冲突、终端恢复、F6 与线性模式 |
+| 浏览器 | Chromium 158.0.8127.37 和 Playwright WebKit 27.2 各 9 组场景通过，所审计页面无 axe-core 4.11.0 违规项 |
+| macOS 桌面 | 实际运行 egui + OpenGL 并检查中文截图。通用 .app 含 ARM64 和 x86_64，通过签名校验，用系统工作区启动 ARM64 应用、检查就绪并正常退出 |
+| Linux 桌面 | x86_64 GNU 应用在无网络的 QEMU TCG 虚拟机中运行。Alpine 6.18.60 内核、Debian 用户空间、Xvfb 和 Mesa 软件渲染。检查了中文窗口、鼠标点按、F2 换色和 Ctrl+S 写入，缩进为 3，主题为 1 |
+| Windows 桌面 | MSVC x86_64 目标检查通过。使用 LLVM-MinGW 交叉链接 GNU 目标的 PE。Wine 10 的隔离 X11 环境能启动、显示中文、换色和保存。未做原生 Windows 验收 |
+| Android 原生 | Kotlin Compose 应用和 AAR 构建成功。两个模块 Lint Debug 均无问题。Android 15 / API 35 的 ARM64 模拟器上执行 6 项 Compose 测试。另安装优化后的 APK 并冷启动，校验 APK 签名、ZIP 和 ELF 段对齐及 ABI 完整性 |
+| iOS 原生 | iPhone 16 Pro 模拟器，iOS 27.2，6 项 XCUITest 全部通过。Swift 包链接本地 XCFramework，模拟器双架构和设备 ARM64 的 release 版本均已构建。模拟器版已安装并启动，设备版未签名 |
+| 独立工程 | `new-app.py` 创建 `folio`。通过终端快照、macOS egui 运行、Chromium 修改保存和切换字符视图、仅 ARM64 的 Android 预览包启动、独立 Xcode 工程一项 UI 测试。检查了自定义品牌和应用标识 |
+| 开发者流程 | 拒绝覆盖已有目录和非法标识。含中文、空格及符号链接的路径可生成和构建。自动编译运行 README 和教程的 Rust 片段，检查终端、桌面、手机各自的依赖树 |
+| 本机试用目录 | 从其他工作目录调用全部 8 个启动器。终端启动器读取快照，Web 启动器在临时回环端口由 Chromium 验证页面和启动视图，结束后关闭进程 |
 
-这些结果描述当次运行。Git 仓库只保留测试源码、说明与代表性截图。本地 `target/verification` 中的临时证据和 `target/site` 中的静态产物可随 Cargo 构建目录一起清除。
+[平台说明](PLATFORMS.md)给出构建方法、实际包体和 5、100、1,000 个字段的独立测量。自动化不覆盖真实读屏、实际安装后磁盘大小或商店审核。
 
 ## 重点回归
 
-- **共享夹具。** [reading.json](../tests/reading.json)规定最终缩进、标题开关、目录、字体键、文字大小、含组合字符和家庭 emoji 的名称，以及主题偏好。终端、线性、Web 表单与 Web 字符视图分别操作并对照保存结果。
-- **状态与输入。** 测试整数越界、重复标识、错误类型、禁用和只读、动态焦点回退、命令过滤、取消和重试、迟到任务、非法进度、历史和存储。使用 1,500 步可复现动作序列检查状态约束。
-- **字符布局。** Ratatui TestBackend 覆盖 9 种宽度和 11 种高度的组合，含 1 × 1、24 × 6、40 × 12、80 × 24、120 × 40。检查长列表滚动、布局过期、弹窗遮挡、换行阅读与滑出按钮后松手。
-- **终端进程。** 发送实际按键序列、括号粘贴、SGR 鼠标和触摸报告，检查备用屏幕、光标、鼠标、粘贴与 `stty` 恢复。线性模式只追加文本。持续发送 `status` 不阻塞任务。普通终端粘贴已覆盖，系统剪贴板的桌面权限和各发行版集成另测。
-- **Web。** 场景为 `settings`、`profile`、`grid`、`input`、`persistence`、`touch`、`staleJob`、`draft`。检查四种主题、读屏树中唯一的表单控件、键盘导航、查找、选择范围、跨标签冲突、损坏与禁用存储、直接进入字符视图、无效草稿和转回表单。
-- **触摸和软键盘。** 手机和平板的 11 步尺寸序列涵盖 320 × 568 到 1024 × 768，含横屏与回到竖屏。另测 280 至 1440 CSS 像素宽度。断言示例中可见的主要 HTML 控件达到 44 × 44，短单位不拆行，页面无横向溢出。Chromium 注入触摸拖动与合成输入，WebKit 使用合成事件覆盖输入法保护。Safari 模拟器使用系统软键盘，稳定后文本框底边位于 352 pt，键盘上沿位于 590 pt。这里的键盘检查未覆盖真人中文候选词选择。
+- [reading.json](../tests/reading.json) 固定缩进、标题、目录、字体键、字号、含组合字符和家庭 emoji 的名字以及主题偏好。终端、线性、Web 两种视图、桌面动作和移动 C 接口对照同一文档。移动端还会关闭句柄并重开保存目录。
+- [布局测试](../crates/core/tests/layout.rs) 检查分组继承、重复 ID 定位、布局错误、折行阈值、展示方式切换后的文档兼容。字符布局另测极小窗口、点按、滚动、弹窗遮挡和过期布局。
+- [egui 测试](../native/desktop/src/tests.rs) 检查指针、方向键、命令查找后继续编辑、宽窄切换、中文草稿、保存、历史、任务、关闭窗口和四套主题。最小桌面窗口 380 × 390。
+- [桥接测试](../native/mobile/tests/roundtrip.rs) 检查非法请求、错误版本、未知页面、线程归属、独立会话、句柄回收、过期任务、校验和确认弹窗范围。
+- [Android 测试](../native/android/app/src/androidTest/java/dev/cellweft/demo/CellWeftTest.kt) 覆盖选择项、分段按钮、开关、数字输入、滑块、校验、搜索、组合字符、只读、取消、再次启动任务、主题、放弃修改和两个编辑器的持久化冲突。另检查 320 dp、1.6 倍字体、横屏、旋转保留修改、保存并重启。预览包没有 INTERNET 权限。
+- [iOS 测试](../native/ios/UITests/CellWeftUITests.swift) 覆盖旋转后真正切成两列、历史、编辑、选择、预览、放弃修改、滑块、错误提示、查找、分段按钮、任务、只读和模拟器独立目录的重启恢复。另检查了动态字体。
+- [Web 测试](../scripts/test-web.cjs) 包含 `settings`、`profile`、`grid`、`input`、`persistence`、`touch`、`staleJob`、`draft` 和 `studio`。覆盖 280 至 1440 CSS 像素，主触控按钮至少 44 × 44，跨标签冲突、无效草稿、输入法合成保护、横竖屏与重排后保留文本选区。模拟输入不能替代真人中文选词。
 
-## 复现默认检查
+## 复现 Rust 和网页检查
 
-已安装原生 Rust、rustfmt、Clippy、Python 3、POSIX shell 时，从仓库根目录执行。
+需要 Rust、rustfmt、Clippy、Python 3 和 POSIX shell。默认检查无需移动端 SDK。GUI 检查另需桌面构建依赖和独立消费方的 Cargo 缓存或网络。
 
 ```sh
 ./scripts/check.sh
+./scripts/check-gui.sh
 cargo build --locked --release --workspace
 python3 scripts/test-native.py --bin-dir target/release
 ```
 
-Windows 上也可以直接运行 Cargo 和 Python 命令。Python 脚本在 POSIX 上另外执行伪终端测试。`cargo test` 不需要浏览器或网络服务。
-
-Web 工具链按[项目首页](../README.md#从源码构建-web)准备。CLI 版本必须匹配锁文件。Web 检查会排除 Crossterm、tempfile 和 arboard 等原生运行依赖。浏览器测试在本机临时端口提供静态站点，完成后关闭，测试时拦截外站请求。
+Web 使用[首页的工具链](../README.md#从源码构建-web)。测试在本机临时端口提供站点，拦截外站请求。`CHROME_BIN` 可指向本机 Chrome。
 
 ```sh
 ./scripts/check.sh --web
 npm ci --prefix scripts --ignore-scripts --no-audit --no-fund
 (cd scripts && npx playwright install chromium webkit)
 ./scripts/check.sh --browser chromium webkit
+CW_CASE=studio node scripts/test-web.cjs chromium
 ```
 
-`CHROME_BIN` 可以指向已安装的 Chrome。已有 `target/site` 时可单独执行 `node scripts/test-web.cjs chromium webkit`。例如只测触摸可运行 `CW_CASE=touch node scripts/test-web.cjs chromium`。每次修改 Web 或 Rust 源码后先重新打包，避免测试旧产物。
-
-## 目标矩阵与测量
-
-先安装所需目标的标准库，再指定检查项。无参数会依次检查[脚本](../scripts/check-targets.sh)中列出的全部目标。交叉检查不等于链接成功，链接也不等于完成了目标机器上的交互验证。
+预先安装目标标准库后可以交叉检查。无参数的基础脚本会检查更多终端目标。`--gui` 选择独立 GUI 工作区，手机检查会编译包含应用工厂的运行库。
 
 ```sh
 ./scripts/check-targets.sh x86_64-pc-windows-msvc x86_64-unknown-linux-gnu
-./scripts/check-targets.sh aarch64-apple-ios aarch64-apple-ios-sim aarch64-linux-android
-cargo fetch --locked
-python3 scripts/measure.py --web --out target/verification/size.json
+./scripts/check-targets.sh --gui
 python3 scripts/dependencies.py --check
+python3 scripts/dependencies.py --gui --check
 ```
 
-需要复核 Windows 链接时，准备 LLVM-MinGW 和对应的 gnullvm 目标。分别设置 Cargo 链接器为 `x86_64-w64-mingw32-clang` 和 `aarch64-w64-mingw32-clang`。Linux 可在目标系统上执行工作区测试和示例。本次的 QEMU、Windows 交叉链接和 Safari XCUITest 属于额外环境验证，默认脚本不会配置这些设备或工具链。
+## 复现移动端检查
 
-## 仍待验证
+按[平台说明](PLATFORMS.md)准备目标工具链。Android 构建命令包含 Lint、测试 APK、R8 release 和带调试签名的 preview。检查脚本确认每个声明的 ABI 都有相应运行库，所有 ELF load 段对齐至少为 16 KiB。执行设备测试时请选专用模拟器或测试机，Gradle 会安装测试应用。
 
-- Firefox 的本机 Playwright 构建无法正常启动，出现配置目录与进程权限错误。未运行页面测试。
-- Windows 实际终端、SSH、Termux 真机、Android 浏览器、实体 iPhone、真实中文输入法选词和不同显示比例下的字体回退。
-- NVDA、VoiceOver、Orca、TalkBack 的读屏体验，见[人工验收表](ACCESSIBILITY.md)。自动化审计与实际读屏须分别记录。
-- 超长表单的持续交互性能、启动内存、桌面 GUI 或原生手机包、真实业务接入与旧数据迁移。
+```sh
+./scripts/check-gui.sh android
+(cd native/android && ./gradlew :app:connectedDebugAndroidTest)
+```
+
+iOS 无参数时编译模拟器与设备的未签名 release。传入模拟器 UDID 执行 XCUITest。测试使用内存或测试专属的临时目录。
+
+```sh
+./scripts/check-gui.sh ios
+xcrun simctl list devices available
+./scripts/check-gui.sh ios "$SIMULATOR_UDID"
+```
+
+## 验收范围
+
+- 先前版本曾在 iOS 模拟器上通过 Safari 的软键盘、取消编辑、搜索、横竖屏及底部输入框可见性测试，也曾运行 Linux musl 终端测试。这些属于旧版记录，本轮浏览器矩阵为 Chromium 和 WebKit，iOS 新测试针对 SwiftUI 应用。
+- 尚未验收真实 Windows、Intel Mac、Wayland 桌面、Android x86_64 设备、实体 iPhone 或 iPad、Android 真机、Termux、SSH、Firefox、系统中文输入法选词及完整读屏流程。NVDA、VoiceOver、Orca、TalkBack 见[人工验收表](ACCESSIBILITY.md)。
+- 尚未做签名分发、商店上架、下载器接入、真实业务数据迁移或大型动态列表的性能承诺。测试与构建不应包含真实业务凭证。
