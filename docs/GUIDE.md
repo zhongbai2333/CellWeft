@@ -11,7 +11,7 @@ cd ../Folio
 ./cw desktop
 ```
 
-生成器不会覆盖已有目录。应用标识为小写字母开头的 1 到 32 个小写字母或数字。新项目是单独的 Cargo 工作区。第一次运行会生成自己的 `Cargo.lock`，建议连同源码一起提交。
+生成器不会覆盖已有目录。应用标识为小写字母开头的 1 到 32 个小写字母或数字。它也用作可执行文件名，请避开 Cargo 的构建目录名和 Windows 的保留文件名。新项目是单独的 Cargo 工作区。第一次运行会生成自己的 `Cargo.lock`，建议连同源码一起提交。
 
 | 改动 | 位置 |
 |---|---|
@@ -76,11 +76,15 @@ pub fn page() -> Session {
 
 ```sh
 ./cw terminal --accessible --memory
+./cw desktop --memory
+./cw package
 ./cw web
 python3 scripts/preview.py
 ./cw android :app:assemblePreview
 ./cw ios
 ```
+
+桌面用 `--memory` 试改数据，或用 `--state FILE` 保存到指定文件。打包后会在项目的 `dist` 中得到 `folio.app`、`folio.exe` 或 `folio`，取决于当前平台。已有同名产物时可以用 `./cw package dist/v2` 选择新目录。通用 Mac 包和 Windows 无 shell 环境的用法见[平台说明](PLATFORMS.md#桌面)。
 
 停止 Web 预览用 Ctrl+C。桌面依赖 egui，手机只编译桥接库和当前页面。`./cw android` 将 Rust 运行库写入本项目的 `native/android/Generated`，并引用框架仓库的 Compose 模块。`./cw ios` 会更新本项目的 `native/ios/GeneratedKit`，再用 Xcode 运行应用。修改页面后重新执行对应命令。不要在生成的目录中手改框架。
 

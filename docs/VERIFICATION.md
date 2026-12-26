@@ -12,13 +12,14 @@
 | macOS 终端 | 调试、release 和打包后执行 8 组进程测试，覆盖管道、伪终端、粘贴、鼠标、触摸、窗口缩放、保存冲突、终端恢复、F6 与线性模式 |
 | 浏览器 | Chromium 158.0.8127.37 和 Playwright WebKit 27.2 各 9 组场景通过，所审计页面无 axe-core 4.11.0 违规项 |
 | macOS 桌面 | 实际运行 egui + OpenGL 并检查中文截图。通用 .app 含 ARM64 和 x86_64，通过签名校验，用系统工作区启动 ARM64 应用、检查就绪并正常退出 |
-| Linux 桌面 | x86_64 GNU 应用在无网络的 QEMU TCG 虚拟机中运行。Alpine 6.18.60 内核、Debian 用户空间、Xvfb 和 Mesa 软件渲染。检查了中文窗口、鼠标点按、F2 换色和 Ctrl+S 写入，缩进为 3，主题为 1 |
-| Windows 桌面 | MSVC x86_64 目标检查通过。使用 LLVM-MinGW 交叉链接 GNU 目标的 PE。Wine 10 的隔离 X11 环境能启动、显示中文、换色和保存。未做原生 Windows 验收 |
-| Android 原生 | Kotlin Compose 应用和 AAR 构建成功。两个模块 Lint Debug 均无问题。Android 15 / API 35 的 ARM64 模拟器上执行 6 项 Compose 测试。另安装优化后的 APK 并冷启动，校验 APK 签名、ZIP 和 ELF 段对齐及 ABI 完整性 |
-| iOS 原生 | iPhone 16 Pro 模拟器，iOS 27.2，6 项 XCUITest 全部通过。Swift 包链接本地 XCFramework，模拟器双架构和设备 ARM64 的 release 版本均已构建。模拟器版已安装并启动，设备版未签名 |
-| 独立工程 | `new-app.py` 创建 `folio`。通过终端快照、macOS egui 运行、Chromium 修改保存和切换字符视图、仅 ARM64 的 Android 预览包启动、独立 Xcode 工程一项 UI 测试。检查了自定义品牌和应用标识 |
-| 开发者流程 | 拒绝覆盖已有目录和非法标识。含中文、空格及符号链接的路径可生成和构建。自动编译运行 README 和教程的 Rust 片段，检查终端、桌面、手机各自的依赖树 |
+| Linux 桌面 | x86_64 GNU 应用在无网络的 QEMU TCG 虚拟机中运行。Alpine 6.18.60 内核、Debian 用户空间、Xvfb 和 Mesa 软件渲染。检查了中文窗口、鼠标点按、F2 换色和 Ctrl+S 写入，缩进为 3，主题为 1。Zig 交叉链接器提示忽略旧的链接优化参数，链接成功 |
+| Windows 桌面 | MSVC x86_64 目标检查通过。使用 LLVM-MinGW 交叉链接 GNU 目标的 PE。Wine 10 的隔离 X11 环境能启动、显示中文、换色和保存。读回文档的缩进为 3，主题为 1。未做原生 Windows 验收 |
+| Android 原生 | Kotlin Compose 应用和 AAR 构建成功。两个模块 Lint Debug 均无问题。Android 15 / API 35 的 ARM64 模拟器上执行 6 项 Compose 测试。另安装双架构优化预览 APK，将缩进从 2 em 调到 3 em，保存、强制结束、冷启动后仍为 3 em。校验了 APK 签名、ZIP 和 ELF 段对齐及 ABI 完整性，演示和独立工程的已安装 APK 与交付文件逐字节一致 |
+| iOS 原生 | iPhone 16 Pro 和 11 英寸 iPad Air M4 模拟器，系统 27.2，各通过 6 项 XCUITest。另用独立测试宿主指向交付的 release 应用，确认两个模拟器中的可执行文件与试用包逐字节一致。Swift 包链接本地 XCFramework，模拟器双架构和设备 ARM64 的 release 版本均已构建。设备版未签名 |
+| 独立工程 | `new-app.py` 创建 `folio`。通过终端快照、macOS egui 运行、Chromium 修改保存和切换字符视图、仅 ARM64 的 Android 预览包启动、独立 Xcode 工程一项 UI 测试。iPhone 模拟器启动了预编译的独立应用，核对了二进制。Linux 虚拟机和 Wine 均启动了独立应用并保存带有 `folio` 标识和新主题的文档 |
+| 开发者流程 | 拒绝覆盖已有目录、同名桌面应用和非法标识。含中文、空格及符号链接的路径可生成和构建。自动编译运行 README 和教程的 Rust 片段，检查终端、桌面、手机各自的依赖树。打包命令生成了两个具有各自标识的通用 Mac 应用，均能启动并正常退出 |
 | 本机试用目录 | 从其他工作目录调用全部 8 个启动器。终端启动器读取快照，Web 启动器在临时回环端口由 Chromium 验证页面和启动视图，结束后关闭进程 |
+| 干净源码 | 将 `git archive` 解压到带中文和空格的目录，重新生成 Rust 桥接库。基础及 Web、GUI、Android 离线构建检查和 iOS 模拟器及设备构建检查均通过。使用本机已安装的工具链及依赖缓存 |
 
 [平台说明](PLATFORMS.md)给出构建方法、实际包体和 5、100、1,000 个字段的独立测量。自动化不覆盖真实读屏、实际安装后磁盘大小或商店审核。
 
@@ -29,7 +30,7 @@
 - [egui 测试](../native/desktop/src/tests.rs) 检查指针、方向键、命令查找后继续编辑、宽窄切换、中文草稿、保存、历史、任务、关闭窗口和四套主题。最小桌面窗口 380 × 390。
 - [桥接测试](../native/mobile/tests/roundtrip.rs) 检查非法请求、错误版本、未知页面、线程归属、独立会话、句柄回收、过期任务、校验和确认弹窗范围。
 - [Android 测试](../native/android/app/src/androidTest/java/dev/cellweft/demo/CellWeftTest.kt) 覆盖选择项、分段按钮、开关、数字输入、滑块、校验、搜索、组合字符、只读、取消、再次启动任务、主题、放弃修改和两个编辑器的持久化冲突。另检查 320 dp、1.6 倍字体、横屏、旋转保留修改、保存并重启。预览包没有 INTERNET 权限。
-- [iOS 测试](../native/ios/UITests/CellWeftUITests.swift) 覆盖旋转后真正切成两列、历史、编辑、选择、预览、放弃修改、滑块、错误提示、查找、分段按钮、任务、只读和模拟器独立目录的重启恢复。另检查了动态字体。
+- [iOS 测试](../native/ios/UITests/CellWeftUITests.swift) 覆盖旋转后真正切成两列、历史、编辑、选择、预览、放弃修改、滑块、错误提示、查找、分段按钮、任务、只读和模拟器独立目录的重启恢复。旋转后等底栏就位再点按，滚动后确认按钮完整露出，检查“放弃修改”的触摸范围至少为 44 × 44 点。另检查了标准超大、无障碍中号和最大动态字体。
 - [Web 测试](../scripts/test-web.cjs) 包含 `settings`、`profile`、`grid`、`input`、`persistence`、`touch`、`staleJob`、`draft` 和 `studio`。覆盖 280 至 1440 CSS 像素，主触控按钮至少 44 × 44，跨标签冲突、无效草稿、输入法合成保护、横竖屏与重排后保留文本选区。模拟输入不能替代真人中文选词。
 
 ## 复现 Rust 和网页检查

@@ -11,7 +11,7 @@
 
 桌面使用本机窗口，按钮、文本框和其他控件由 egui 绘制。Android 和 iOS 分别使用平台 UI 工具包，输入法、滚动、无障碍语义和布局由宿主接管。三个 GUI 都直接调用 Rust，运行时没有内嵌浏览器、网页服务器或远程终端。手机上的 Web 表单和字符视图仍然可以单独使用。
 
-基础工作区与 `native/Cargo.toml` 各自锁版本。只编译终端或 Web 时不会构建 egui、JNI、Gradle 或 Xcode。Rust 使用 2024 版，声明最低 1.90，本轮实测工具链 1.98.0。脚本使用 POSIX shell，Swift 和 Android 的构建脚本建议在 macOS 或 Linux 环境执行，其中 iOS 需要 macOS。
+基础工作区与 `native/Cargo.toml` 各自锁版本。只编译终端或 Web 时不会构建 egui、JNI、Gradle 或 Xcode。Rust 使用 2024 版，最低 1.90，本轮在 1.90.0 与 1.98.0 上运行了两个工作区的测试。脚本使用 POSIX shell。Android 脚本支持 macOS 或 Linux 上的 NDK 路径，iOS 构建需要 macOS 和 Xcode。
 
 ## 桌面
 
@@ -31,7 +31,9 @@ rustup target add aarch64-apple-darwin x86_64-apple-darwin
 ./scripts/package-macos.sh --universal dist/universal
 ```
 
-遇到方框字时，可设置 `CELLWEFT_FONT` 指向含中文字形的本地 TTF、OTF 或 TTC。系统字体不随包分发。已有 eframe 窗口可保留一个 `cellweft_egui::Desktop::new(session, file)`，创建时调用一次 `cellweft_egui::install_system_font(ctx)`。在更新回调中调用 `desktop.show(ctx)`，收到 `true` 时由宿主关闭窗口。当前适配器会使用顶栏、中央区域、底栏和全局主题。简单独立窗口可直接用 `cellweft_egui::run(session, file)`。
+在框架根目录运行 `python3 scripts/package-desktop.py` 可打包当前平台的演示。独立应用在自己的目录运行 `./cw package`。有两个 Apple 目标时可用 `./cw package --universal`。Mac 图标取自应用工程的 `native/ios/Demo/Assets.xcassets/AppIcon.appiconset/CellWeft.png`。若使用 Windows PowerShell 并将应用与框架放在同一父目录，可在应用目录运行 `py -3 ..\CellWeft\scripts\package-desktop.py --project .`。其他目录结构相应调整脚本路径。打包脚本支持 `--target`，跨平台构建还需要自行配置目标标准库、链接器和系统依赖。Linux 和 Windows 分别输出可执行文件，系统图形驱动和字体需在目标机上提供。
+
+遇到方框字时，可设置 `CELLWEFT_FONT` 指向含中文字形的本地 TTF、OTF 或 TTC。系统字体不随包分发。已有 eframe 窗口可保留一个 `cellweft_egui::Desktop::new(session, file)`，创建时调用一次 `cellweft_egui::install_system_font(ctx)`。在更新回调中调用 `desktop.show(ctx)`，收到 `true` 时由宿主关闭窗口。当前适配器会使用顶栏、中央区域、底栏和全局主题。简单独立窗口可直接用 `cellweft_egui::run(session, file)`。生成器会使用 `run_with_app_id` 将窗口的应用标识与打包标识对齐，方便 Wayland 将不同应用分组。
 
 参考 [egui 0.31.1](https://docs.rs/egui/0.31.1/egui/) 和 [eframe 0.31.1](https://docs.rs/eframe/0.31.1/eframe/)。
 
@@ -116,14 +118,14 @@ struct SettingsPage: View {
 |---|---:|---|
 | macOS 终端 ARM64 | 1,142,768 | 包含线性模式和剪贴板 |
 | Web 两种视图 | 745,317 | 9 个文件，各自 gzip 后合计 250,329 |
-| macOS egui ARM64 | 6,952,912 | 单架构可执行文件 |
-| macOS egui 通用 .app | 14,164,439 | Intel 和 ARM64，含图标及本地签名 |
+| macOS egui ARM64 | 6,953,024 | 单架构可执行文件 |
+| macOS egui 通用 .app | 14,164,542 | Intel 和 ARM64，含图标及本地签名 |
 | Linux egui x86_64 | 12,014,320 | GNU，动态加载图形库 |
 | Windows egui x86_64 | 7,591,936 | GNU 目标的 PE 文件 |
 | Android 预览 APK | 3,648,478 | R8、资源缩减、ARM64 和 x86_64，约 3.48 MiB |
 | Android 组件 AAR | 1,119,824 | 含两份 Rust 动态库，AndroidX 依赖另计 |
-| iOS 设备 .app | 2,340,868 | ARM64，未签名，约 2.23 MiB |
-| iOS 模拟器 .app | 4,654,962 | ARM64 和 Intel，约 4.44 MiB |
+| iOS 设备 .app | 2,352,620 | ARM64，未签名，约 2.24 MiB |
+| iOS 模拟器 .app | 4,683,186 | ARM64 和 Intel，约 4.47 MiB |
 
 ### 多放几百个控件会怎样
 
@@ -131,11 +133,11 @@ struct SettingsPage: View {
 
 | 字段数 | 终端含剪贴板 | egui | Wasm | 网页总字节 | 网页各文件 gzip 合计 |
 |---:|---:|---:|---:|---:|---:|
-| 5 | 1,092,560 | 5,720,976 | 617,063 | 707,987 | 240,364 |
+| 5 | 1,092,560 | 5,720,992 | 617,063 | 707,987 | 240,364 |
 | 100 | 1,092,608 | 5,737,536 | 621,057 | 711,981 | 241,678 |
 | 1,000 | 1,158,656 | 5,770,560 | 656,130 | 747,054 | 251,613 |
 
-5 到 1,000 项，egui 增加 49,584 字节，约 48.4 KiB。终端增加 64.5 KiB，gzip 网页合计增加 11.0 KiB。空程序为 339,376 字节，5 项核心与 JSON 为 626,944 字节，关闭剪贴板的终端为 1,090,144 字节。大量复用原有控件时，新增数据的占比很小。引入新的图形后端、字体、图片或业务逻辑需要单独测量。
+5 到 1,000 项，egui 增加 49,568 字节，约 48.4 KiB。终端增加 64.5 KiB，gzip 网页合计增加 11.0 KiB。空程序为 339,376 字节，5 项核心与 JSON 为 626,944 字节，关闭剪贴板的终端为 1,090,144 字节。大量复用原有控件时，新增数据的占比很小。引入新的图形后端、字体、图片或业务逻辑需要单独测量。
 
 这一组实验测量文件，不测启动内存或千项表单输入延迟。当前移动端每次提交会序列化一份完整快照。大型动态列表、连续高频事件和昂贵任务应针对实际业务另测。
 

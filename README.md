@@ -14,6 +14,8 @@
 
 [浏览器宽屏布局](docs/images/studio-web.png) · [同一页的字符视图](docs/images/studio-grid.png) · [手机字符视图与触控栏](docs/images/mobile-tui.png)
 
+[iPad 竖屏双栏](docs/images/studio-ipad.png) · [Linux 虚拟机](docs/images/studio-linux.png) · [Windows 程序在 Wine 中运行](docs/images/studio-wine.png)
+
 ## 先试一分钟
 
 在仓库根目录选择一条命令。加 `--memory` 只保存到当前会话。
@@ -61,7 +63,7 @@ pub fn page() -> Session {
 }
 ```
 
-替换页面时保留文件末尾的移动端工厂。`./cw terminal`、`./cw web`、`./cw desktop`、`./cw android`、`./cw ios` 使用同一页面。生成的工程通过相对路径依赖这个仓库。详见[接入教程](docs/GUIDE.md)。
+替换页面时保留文件末尾的移动端工厂。`./cw terminal`、`./cw web`、`./cw desktop`、`./cw android`、`./cw ios` 使用同一页面。`./cw package` 将当前平台的桌面应用放到项目的 `dist`。生成的工程通过相对路径依赖这个仓库。详见[接入教程](docs/GUIDE.md)。
 
 三个示例的业务代码都在 [examples/catalog](examples/catalog/src)。[排版工作台](examples/catalog/src/studio.rs)演示响应式分栏、跨字段校验和版式检查。[阅读样式](examples/catalog/src/settings.rs)演示原有扁平表单。[个人资料](examples/catalog/src/profile.rs)用 `guest` 触发检查失败，改为 `meadow_2` 可重试。预览为纯文本示意，未实现 EPUB 导出，未接入下载器。
 
