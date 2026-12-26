@@ -10,7 +10,7 @@ cargo test --locked --workspace
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo clippy --locked -p cellweft --no-default-features --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
-cargo build --locked -p cellweft-settings -p cellweft-profile
+cargo build --locked -p cellweft-settings -p cellweft-profile -p cellweft-studio
 python3 scripts/test-native.py
 python3 scripts/dependencies.py --check
 

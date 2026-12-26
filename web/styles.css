@@ -75,7 +75,8 @@ header { border-bottom: 1px solid var(--rule); }
   gap: 10px;
 }
 .top { min-height: 62px; }
-.brand { display: flex; gap: 11px; align-items: center; font-weight: 800; letter-spacing: -.045em; font-size: 1.22rem; }
+.brand { display: flex; gap: 11px; align-items: center; font-weight: 800; letter-spacing: -.045em; font-size: 1.22rem; min-width: 0; }
+#brand { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand svg { width: 23px; fill: var(--accent); }
 nav { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 nav a, nav button, .list-head button, .dialog-top button {
@@ -398,4 +399,70 @@ html:has(dialog[open]) { overflow: hidden; }
 }
 @media (forced-colors: active) {
   .switch input::after { display: none; }
+}
+
+/* Structural blocks change the flow only. Each input keeps its DOM identity. */
+.panels > section:has(.composed) { background: none; border: none; }
+.panels:has(.composed) .list-head { padding: 0 0 9px; }
+.composed, .cw-grid, .cw-stack, .cw-section { min-width: 0; container-type: inline-size; }
+.cw-grid, .cw-stack { display: grid; gap: 14px; grid-template-columns: minmax(0, 1fr); }
+.cw-grid {
+  --gap: 14px;
+  --track: max(var(--minimum), (100% + var(--gap)) / var(--columns) - var(--gap));
+  gap: var(--gap);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--track)), 1fr));
+}
+.cw-grid > *, .cw-stack > * { min-width: 0; }
+.cw-section { background: var(--surface); border: 1px solid var(--rule); border-radius: 9px; }
+.cw-section > :is(.cw-section, .cw-grid, .cw-stack) { margin: 12px; }
+.cw-heading { margin: 0; font-size: 1.05rem; color: var(--accent); padding: 14px 18px; overflow-wrap: anywhere; }
+.cw-heading::before { content: "// " / ""; }
+.composed .category, .composed .index { display: none; }
+.composed .field { grid-template-columns: minmax(0, 1fr) minmax(178px, 32%); }
+.field-title { font-weight: 600; }
+.current .field-title { color: var(--accent); }
+.control.slider { gap: 5px; padding-left: 7px; }
+.control.slider .unit { max-width: 24%; white-space: nowrap; }
+.slider input[type=number] { width: 3.05em; color: var(--accent); }
+.slider input[type=range] {
+  margin: 0;
+  padding: 0;
+  flex: 1;
+  min-width: 44px;
+  min-height: 44px;
+  appearance: auto;
+  accent-color: var(--accent);
+  cursor: pointer;
+  touch-action: pan-y;
+}
+.segments { gap: 3px; background: var(--background); border-radius: 6px; padding: 3px; }
+.segments label { flex: 1; position: relative; cursor: pointer; min-width: 0; }
+.segments input { inset: 0; position: absolute; width: 100%; height: 100%; opacity: 0; margin: 0; cursor: pointer; }
+.segments label span {
+  display: grid;
+  place-items: center;
+  min-height: 44px;
+  border-radius: 4px;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.segments :checked + span { color: var(--background); background: var(--accent); font-weight: bold; }
+.segments :focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (forced-colors: active) {
+  .segments :checked + span { outline: 2px solid Highlight; outline-offset: -3px; }
+}
+@container (max-width: 570px) {
+  .composed .field { grid-template-columns: minmax(0, 1fr) minmax(160px, 48%); padding: 12px 14px; gap: 10px; }
+  .composed .field:has(.text) { grid-template-columns: minmax(0, 1fr); }
+  .composed .changed { display: block; margin-left: 0; }
+  .composed .stepper .unit { padding-right: 3px; }
+}
+@container (max-width: 339px) {
+  .composed .field:not(:has(.switch)) { grid-template-columns: minmax(0, 1fr); }
+  .composed .field:has(.switch) { grid-template-columns: minmax(0, 1fr) 104px; }
+}
+@media (max-width: 535px) {
+  .top:has(nav a + a) { flex-direction: column; gap: 0; padding-top: 8px; }
+  .top:has(nav a + a) nav { width: 100%; justify-content: space-between; }
+  .top:has(nav a + a) .brand svg { display: block; }
 }

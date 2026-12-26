@@ -24,10 +24,11 @@ function start() {
   let announced = -1;
   let timer, ticket, artTimer;
   let activeTheme;
-  const fields = new Fields(s.form.nodes, send, updateDirty);
+  const fields = new Fields(s.form.nodes, send, updateDirty, s.layout);
   const dialogs = new Dialogs(send);
   const grid = new Grid(apply, toggle, render);
-  document.title = s.title + ' · CellWeft';
+  document.title = s.title + ' · ' + s.brand;
+  byId('brand').textContent = s.brand;
   byId('title').textContent = s.title;
   byId('grid-title').textContent = s.title + ' · 字符视图';
   byId('subtitle').textContent = s.subtitle;
@@ -196,7 +197,7 @@ function start() {
   }
   document.addEventListener('keydown', e => {
     if (inComposition(e) || e.defaultPrevented || e.altKey || s.dialog || dialogs.editor.open) return;
-    const text = e.target.matches('input:not([type=checkbox]),select,textarea,[contenteditable]');
+    const text = e.target.matches('input:not([type=checkbox],[type=radio],[type=range]),select,textarea,[contenteditable]');
     let op;
     if (e.ctrlKey || e.metaKey) {
       switch (e.key.toLowerCase()) {

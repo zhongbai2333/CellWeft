@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 const playwright = require('playwright');
 const {serve} = require('./web/harness.cjs');
-const scenarios = {...require('./web/flows.cjs'), ...require('./web/edge.cjs'), ...require('./web/mobile.cjs')};
+const scenarios = {...require('./web/flows.cjs'), ...require('./web/edge.cjs'),
+  ...require('./web/mobile.cjs'), ...require('./web/layout.cjs')};
 
 async function main() {
   const server = await serve();

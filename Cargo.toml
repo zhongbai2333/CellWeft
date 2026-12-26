@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/core", "crates/ratatui", "crates/cellweft", "examples/settings", "examples/profile"]
+members = [
+    "crates/core", "crates/ratatui", "crates/cellweft", "crates/host",
+    "examples/catalog", "examples/settings", "examples/profile", "examples/studio",
+]
+exclude = ["native"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +16,8 @@ publish = false
 cellweft = { path = "crates/cellweft" }
 cellweft-core = { path = "crates/core" }
 cellweft-ratatui = { path = "crates/ratatui" }
+cellweft-host = { path = "crates/host" }
+cellweft-catalog = { path = "examples/catalog" }
 ratatui = { version = "0.30.2", default-features = false, features = ["std"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

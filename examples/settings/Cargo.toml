@@ -7,3 +7,4 @@ publish.workspace = true
 
 [dependencies]
 cellweft.workspace = true
+cellweft-catalog.workspace = true

@@ -57,6 +57,14 @@ pub enum Control {
     Button,
 }
 
+/// Optional presentation hints. They never change the persisted value type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Presentation {
+    Slider,
+    Segments,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Field {
     pub id: String,
@@ -66,6 +74,8 @@ pub struct Field {
     pub disabled: bool,
     pub read_only: bool,
     pub control: Control,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<Presentation>,
 }
 
 /// A field starts enabled. Disabled fields cannot receive focus, but read-only
@@ -76,6 +86,7 @@ impl Field {
             id: id.into(),
             label: label.into(),
             control,
+            presentation: None,
             group: String::new(),
             help: String::new(),
             disabled: false,
@@ -84,6 +95,23 @@ impl Field {
     }
     pub fn switch(id: &str, label: &str, value: bool) -> Self {
         Self::new(id, label, Control::Switch { value })
+    }
+    /// A draggable range, falling back to direct integer entry in narrow views.
+    pub fn slider(id: &str, label: &str, value: i32, min: i32, max: i32, unit: &str) -> Self {
+        let mut f = Self::stepper(id, label, value, min, max, unit);
+        f.presentation = Some(Presentation::Slider);
+        f
+    }
+    /// A short, visible list of mutually exclusive choices.
+    pub fn segmented(
+        id: &str,
+        label: &str,
+        value: &str,
+        options: impl IntoIterator<Item = impl Into<Item>>,
+    ) -> Self {
+        let mut f = Self::choice(id, label, value, options);
+        f.presentation = Some(Presentation::Segments);
+        f
     }
     pub fn stepper(id: &str, label: &str, value: i32, min: i32, max: i32, unit: &str) -> Self {
         Self::new(
@@ -143,6 +171,11 @@ impl Field {
     }
 
     pub(crate) fn validate(&self) -> Result<(), Reject> {
+        match (&self.control, self.presentation) {
+            (_, None) | (Control::Choice { .. }, Some(Presentation::Segments)) => {}
+            (Control::Stepper { min, max, .. }, Some(Presentation::Slider)) if min < max => {}
+            _ => return Err(Reject::InvalidField),
+        }
         if !valid_id(&self.id)
             || !valid_label(&self.label)
             || self.help.contains(char::is_control)

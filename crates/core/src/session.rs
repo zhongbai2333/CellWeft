@@ -82,9 +82,12 @@ struct Panel {
 #[derive(Serialize)]
 pub struct Screen<'a> {
     pub id: &'a str,
+    pub brand: &'a str,
     pub title: &'a str,
     pub subtitle: &'a str,
     pub panel_title: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub layout: Option<&'a crate::Layout>,
     pub form: Snapshot<'a>,
     pub dirty: bool,
     pub modified: Vec<&'a str>,
@@ -109,10 +112,12 @@ struct Edit {
 
 pub struct Session {
     id: String,
+    brand: String,
     title: String,
     subtitle: String,
     panel: Option<Panel>,
     form: Form,
+    pub(crate) layout: Option<crate::Layout>,
     validator: Validator,
     handler: Handler,
     prefs: Preferences,
@@ -152,10 +157,12 @@ impl Session {
         };
         Ok(Self {
             id: id.into(),
+            brand: "CellWeft".into(),
             title: title.into(),
             subtitle: String::new(),
             panel: None,
             form,
+            layout: None,
             validator: Box::new(|_| Errors::new()),
             handler: Box::new(|id, _| Response::Message(format!("已执行 {id}"))),
             prefs,
@@ -177,6 +184,19 @@ impl Session {
             },
             revision: 0,
         })
+    }
+    /// Short application name shared by all graphical headers. This is
+    /// independent of the stable application id used for local storage.
+    pub fn brand(mut self, brand: impl Into<String>) -> Self {
+        let brand = brand.into().replace(char::is_control, " ");
+        if !brand.trim().is_empty() {
+            self.brand = brand.trim().to_owned();
+        }
+        self
+    }
+
+    pub fn brand_name(&self) -> &str {
+        &self.brand
     }
     pub fn subtitle(mut self, subtitle: impl Into<String>) -> Self {
         self.subtitle = subtitle.into().replace(char::is_control, " ");
@@ -268,9 +288,11 @@ impl Session {
     pub fn screen(&self, frame: usize) -> Screen<'_> {
         Screen {
             id: &self.id,
+            brand: &self.brand,
             title: &self.title,
             subtitle: &self.subtitle,
             panel_title: self.panel_title(),
+            layout: self.layout(),
             form: self.form.snapshot(),
             dirty: self.dirty(),
             errors: &self.errors,

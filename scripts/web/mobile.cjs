@@ -1,17 +1,5 @@
 const assert = require('node:assert/strict');
-const {pageFor, atWidth, audit} = require('./harness.cjs');
-
-async function targets(page, scope = 'body') {
-  const small = await page.locator(scope).evaluate(root =>
-    [...root.querySelectorAll('button, a, input, select')].flatMap(node => {
-      const r = node.getBoundingClientRect();
-      if (!r.width || !r.height || node.disabled) return [];
-      if (r.width >= 43.9 && r.height >= 43.9) return [];
-      return [[node.id || node.textContent, r.width, r.height]];
-    })
-  );
-  assert.deepEqual(small, []);
-}
+const {pageFor, atWidth, audit, targets} = require('./harness.cjs');
 
 async function touch(browser, url, engine) {
   const {page, open, end, focus, state, saved, op, field} = await pageFor(browser, url, {

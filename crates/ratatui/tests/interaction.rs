@@ -204,3 +204,57 @@ fn stepper_draft_only_commits_valid_integers_and_can_cancel() {
     assert_eq!(doc.fields["x"], Value::Number(-52));
     assert!(!input.in_text());
 }
+
+#[test]
+fn composed_grid_reflows_keeps_selection_and_hit_targets() {
+    use cellweft_core::layout::*;
+    let mut s = Session::page(
+        "flow",
+        "布局",
+        stack([
+            columns([
+                section("甲组", [Field::slider("size", "字号", 14, 10, 25, "px")]),
+                section(
+                    "乙组",
+                    [Field::segmented(
+                        "align",
+                        "对齐",
+                        "c",
+                        [("l", "左"), ("c", "中"), ("r", "右")],
+                    )],
+                ),
+            ]),
+            section("丙组", [Field::text("name", "名称", "海边", 14)]),
+        ]),
+    )
+    .unwrap();
+    let mut g = Grid::default();
+    let mut input = Input::default();
+    let b = paint(&mut g, &s, &input, 80, 24);
+    let left = find(&b, "甲");
+    let right = find(&b, "乙");
+    assert_eq!(left.1, right.1);
+    assert!(left.0 + 34 < right.0);
+    let (x, y) = find(&b, "右");
+    g.click(g.generation(), x, y, &mut s, &mut input).unwrap();
+    assert_eq!(s.document().fields["align"], Value::Text("r".into()));
+    assert!(s.dialog().is_none());
+    let small = paint(&mut g, &s, &input, 33, 14);
+    assert!(find(&small, "乙").1 > find(&small, "甲").1);
+    assert_eq!(s.form().focus_id(), Some("align"));
+    let wide = paint(&mut g, &s, &input, 118, 24);
+    let (x, y) = find(&wide, "●");
+    g.click(g.generation(), x + 2, y, &mut s, &mut input)
+        .unwrap();
+    assert!(matches!(s.document().fields["size"],Value::Number(n) if n>14));
+    for w in [24, 25, 38, 54, 71, 80, 91, 110, 130] {
+        for h in [6, 7, 10, 16, 25, 40] {
+            for id in ["align", "name", "size"] {
+                s.send(Intent::on(id, Action::Focus)).unwrap();
+                let b = paint(&mut g, &s, &input, w, h);
+                let (_, y) = find(&b, ">");
+                assert!(y < h);
+            }
+        }
+    }
+}

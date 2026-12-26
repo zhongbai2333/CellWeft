@@ -55,6 +55,9 @@ pub fn describe(s: &Session) -> String {
         field.label,
         value
     );
+    if s.layout().is_some() && !field.group.is_empty() {
+        msg.insert_str(0, &format!("{}。", field.group));
+    }
     if field.read_only {
         msg.push_str("只读。")
     }
@@ -74,7 +77,14 @@ fn list(s: &Session, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "{}，{}，{}", i + 1, e.label, hint(&e.hint))?;
         }
     } else {
+        let mut group = "";
         for (i, f) in s.form().fields().iter().enumerate() {
+            if s.layout().is_some() && f.group != group {
+                group = &f.group;
+                if !group.is_empty() {
+                    writeln!(out, "{group}。")?;
+                }
+            }
             let mode = if f.disabled {
                 "，禁用"
             } else if f.read_only {

@@ -148,13 +148,20 @@ version = "0.1.0"
 dependencies = [
  "arboard",
  "cellweft-core",
+ "cellweft-host",
  "cellweft-ratatui",
  "ratatui",
  "ratzilla",
  "serde_json",
- "tempfile",
  "wasm-bindgen",
  "web-sys",
+]
+
+[[package]]
+name = "cellweft-catalog"
+version = "0.1.0"
+dependencies = [
+ "cellweft-core",
 ]
 
 [[package]]
@@ -168,10 +175,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cellweft-host"
+version = "0.1.0"
+dependencies = [
+ "cellweft-core",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "cellweft-profile"
 version = "0.1.0"
 dependencies = [
  "cellweft",
+ "cellweft-catalog",
 ]
 
 [[package]]
@@ -189,6 +207,15 @@ name = "cellweft-settings"
 version = "0.1.0"
 dependencies = [
  "cellweft",
+ "cellweft-catalog",
+]
+
+[[package]]
+name = "cellweft-studio"
+version = "0.1.0"
+dependencies = [
+ "cellweft",
+ "cellweft-catalog",
 ]
 
 [[package]]

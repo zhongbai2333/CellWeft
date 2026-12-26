@@ -1,0 +1,10 @@
+[package]
+name = "cellweft-studio"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+cellweft.workspace = true
+cellweft-catalog.workspace = true

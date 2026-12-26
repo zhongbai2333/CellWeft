@@ -16,6 +16,8 @@ LAUNCHERS = {
     "04-Web表单": "python3 app/scripts/preview.py",
     "05-Web字符视图": "python3 app/scripts/preview.py --grid",
     "06-个人资料": "app/target/release/cellweft-profile --memory",
+    "07-排版工作台": "app/target/release/cellweft-studio --memory",
+    "08-Web排版工作台": "python3 app/scripts/preview.py --studio",
 }
 GUIDE = """CellWeft 本机试用
 
@@ -26,9 +28,10 @@ GUIDE = """CellWeft 本机试用
 04 和 05 选择其中一个打开即可，右上角切换视图可保留草稿。需要 Python 3 和现代浏览器。
 Web 预览仅在本机 8080 端口运行，结束时回到终端按 Ctrl+C。端口占用可加 --port 0。
 06 使用 guest 可体验检查失败，再换成 meadow_2 重试。
+07 和 08 使用同一份布局。改变窗口宽度可以在单列和双列之间切换。
 
 终端示例默认仅保存到会话。网页会把保存内容写入浏览器当前来源的本地存储。
-本目录仅用于本机开发验证，含本机平台的终端程序与静态页面。没有桌面 GUI、移动应用或下载器。
+本目录仅用于本机开发验证，含本机平台的终端程序与静态页面。桌面与移动应用单独构建。
 """
 
 
@@ -38,10 +41,10 @@ def main():
     args = parser.parse_args()
     if not (MAC or sys.platform.startswith("linux")):
         parser.error("此脚本用于 macOS 或 Linux 上的本机预览")
-    files = ["scripts/preview.py", "target/release/cellweft-settings", "target/release/cellweft-profile"]
+    files = ["scripts/preview.py"] + ["target/release/cellweft-" + name for name in ("settings", "profile", "studio")]
     assets = ["index.html", "styles.css", "cellweft.js", "cellweft_bg.wasm"]
     assets += [p.name for p in sorted((ROOT / "web").glob("*.js"))]
-    files += ["target/site/" + prefix + name for prefix in ("", "profile/") for name in assets]
+    files += ["target/site/" + prefix + name for prefix in ("", "profile/", "studio/") for name in assets]
     for name in files:
         if not (ROOT / name).is_file():
             parser.error(f"缺少 {name}，请先执行 cargo build --release --workspace 和 ./scripts/build-web.sh")

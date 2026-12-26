@@ -1,6 +1,6 @@
 //! Native state store. Never silently replace a corrupt, unrelated, or
 //! externally modified file. Writes use a sibling temporary file.
-use crate::{Document, Session, Signal};
+use cellweft_core::{Document, Session, Signal};
 use std::{
     fs::{self, File, OpenOptions},
     io::{self, Write},
@@ -135,7 +135,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Action, Field, Intent};
+    use cellweft_core::{Action, Field, Intent};
     fn fixture() -> Session {
         Session::new("fixture", "测试", vec![Field::switch("on", "开", true)]).unwrap()
     }

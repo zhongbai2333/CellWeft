@@ -1,6 +1,10 @@
-use crate::{Input, Key};
+use crate::{
+    Input, Key,
+    plan::{Content, Plan},
+};
 use cellweft_core::{
-    Action, Control, Dialog, DialogKind, Editor, Field, Intent, Reject, Session, Signal, Theme,
+    Action, Control, Dialog, DialogKind, Editor, Field, Intent, Presentation, Reject, Session,
+    Signal, Theme, Value,
 };
 use ratatui::{
     Frame,
@@ -239,12 +243,17 @@ impl Grid {
             );
             header.width -= w + 1;
         }
-        let title = if header.width >= 30 {
-            let mark = if !show_state && s.dirty() { " *" } else { "" };
-            format!("▚  CELLWEFT  /  {}{mark}", s.title())
-        } else {
-            format!("{} {}", s.title(), if s.dirty() { "*" } else { "" })
-        };
+        let title =
+            if header.width >= 30 && s.brand_name().width() + 14 <= usize::from(header.width) {
+                let mark = if !show_state && s.dirty() { " *" } else { "" };
+                format!(
+                    "▚  {}  /  {}{mark}",
+                    s.brand_name().to_ascii_uppercase(),
+                    s.title()
+                )
+            } else {
+                format!("{} {}", s.title(), if s.dirty() { "*" } else { "" })
+            };
         strong(f, header, &title, t.accent);
         if roomy {
             put(f, row(main, top + 1), s.subtitle_text(), t.muted);
@@ -266,7 +275,8 @@ impl Grid {
             main.width,
             main.height - content_y - footer,
         );
-        if main.width >= 87 && main.height >= 16 {
+        let inspector_width = if s.layout().is_some() { 103 } else { 87 };
+        if main.width >= inspector_width && main.height >= 16 {
             let right = tail(contents, 31);
             contents.width -= 33;
             inspect(f, right, s, input, phase);
@@ -432,6 +442,28 @@ impl Grid {
             put(f, a, "暂无设置", t.muted);
             return;
         }
+        if let Some(layout) = s.layout() {
+            let plan = Plan::new(layout, a.width, a.height, self.touch);
+            let focus = plan.focus(current);
+            let visible = usize::from(a.height);
+            self.offset =
+                scroll(self.offset, focus + plan.stride - 1, plan.height, visible).min(focus);
+            for item in plan.lines {
+                if item.row < self.offset || item.row >= self.offset + visible {
+                    continue;
+                }
+                let y = (item.row - self.offset) as u16;
+                let line = Rect::new(a.x + item.left, a.y + y, item.width, 1);
+                match item.content {
+                    Content::Heading(title) => strong(f, line, &format!("// {title}"), t.accent),
+                    Content::Field(index) => {
+                        let height = (plan.stride as u16).min(a.height - y);
+                        self.field(f, Rect { height, ..line }, s, input, index)
+                    }
+                }
+            }
+            return;
+        }
         let stride = if (self.touch && a.height >= 6)
             || (a.height >= 14 && fields.len() <= usize::from(a.height / 2))
         {
@@ -441,129 +473,207 @@ impl Grid {
         };
         let rows = usize::from((a.height / stride).max(1));
         self.offset = scroll(self.offset, current.unwrap_or(0), fields.len(), rows);
-        for (j, field) in fields.iter().skip(self.offset).take(rows).enumerate() {
-            let i = j + self.offset;
-            let active = current == Some(i);
+        for (j, i) in (self.offset..fields.len()).take(rows).enumerate() {
             let line = row(a, j as u16 * stride);
-            let accent = if field.disabled {
-                t.muted
-            } else if active {
-                t.background
-            } else {
-                t.foreground
-            };
-            let bg = if active { t.accent } else { t.surface };
-            paint(f, line, accent, bg);
-            let marker = if s.errors().contains_key(&field.id) {
-                "!"
-            } else if s.modified(&field.id) {
-                "*"
-            } else {
-                " "
-            };
-            let prefix = format!("{}{marker} ", if active { ">" } else { " " });
-            put(f, line, &prefix, accent);
-            let value_w = (a.width / 2).clamp(11, 34);
-            let label = skip(
+            self.field(
+                f,
                 Rect {
-                    width: line.width - value_w,
+                    height: stride,
                     ..line
                 },
-                3,
+                s,
+                input,
+                i,
             );
-            put(f, label, &field.label, accent);
-            let mut value = tail(line, value_w);
-            let target = Intent::on(&field.id, Action::Focus);
-            self.bind(line, target);
-            if field.disabled || field.read_only {
-                let lock = if field.disabled { "禁用" } else { "只读" };
-                put(
-                    f,
-                    value,
-                    &format!("{lock} {}", field.control.formatted()),
-                    accent,
-                );
-            } else if let Some((id, editor)) = input.editing().filter(|(id, _)| *id == field.id) {
-                value.width -= 1;
-                edit_line(f, value, editor, t);
-                self.hits.push(Hit {
-                    rect: value,
-                    target: Target::Caret {
-                        id: Some(id.into()),
-                    },
-                });
-            } else {
-                match &field.control {
-                    Control::Stepper { .. } => {
-                        put(f, value, " − ", accent);
-                        self.bind(
-                            Rect { width: 3, ..value },
-                            Intent::on(&field.id, Action::Decrease),
-                        );
-                        put(f, tail(value, 3), " + ", accent);
-                        self.bind(tail(value, 3), Intent::on(&field.id, Action::Increase));
-                        let inner = skip(value, 3);
-                        let text = field.control.formatted();
-                        let inner = Rect {
-                            width: inner.width - 3,
-                            ..inner
-                        };
+        }
+    }
+
+    fn field(&mut self, f: &mut Frame, a: Rect, s: &Session, input: &Input, i: usize) {
+        let field = &s.form().fields()[i];
+        let t = s.theme();
+        let active = s.form().focus_index() == Some(i);
+        let line = row(a, 0);
+        let accent = if field.disabled {
+            t.muted
+        } else if active {
+            t.background
+        } else {
+            t.foreground
+        };
+        let bg = if active { t.accent } else { t.surface };
+        paint(f, line, accent, bg);
+        let marker = if s.errors().contains_key(&field.id) {
+            "!"
+        } else if s.modified(&field.id) {
+            "*"
+        } else {
+            " "
+        };
+        let prefix = format!("{}{marker} ", if active { ">" } else { " " });
+        put(f, line, &prefix, accent);
+        let value_w = (a.width / 2).clamp(11, 34);
+        let label = skip(
+            Rect {
+                width: line.width - value_w,
+                ..line
+            },
+            3,
+        );
+        put(f, label, &field.label, accent);
+        let mut value = tail(line, value_w);
+        let target = Intent::on(&field.id, Action::Focus);
+        self.bind(line, target);
+        if field.disabled || field.read_only {
+            let lock = if field.disabled { "禁用" } else { "只读" };
+            put(
+                f,
+                value,
+                &format!("{lock} {}", field.control.formatted()),
+                accent,
+            );
+        } else if let Some((id, editor)) = input.editing().filter(|(id, _)| *id == field.id) {
+            value.width -= 1;
+            edit_line(f, value, editor, t);
+            self.hits.push(Hit {
+                rect: value,
+                target: Target::Caret {
+                    id: Some(id.into()),
+                },
+            });
+        } else {
+            match &field.control {
+                Control::Stepper {
+                    value: current,
+                    min,
+                    max,
+                    ..
+                } => {
+                    put(f, value, " − ", accent);
+                    self.bind(
+                        Rect { width: 3, ..value },
+                        Intent::on(&field.id, Action::Decrease),
+                    );
+                    put(f, tail(value, 3), " + ", accent);
+                    self.bind(tail(value, 3), Intent::on(&field.id, Action::Increase));
+                    let inner = skip(value, 3);
+                    let text = field.control.formatted();
+                    let inner = Rect {
+                        width: inner.width - 3,
+                        ..inner
+                    };
+                    self.bind(inner, Intent::on(&field.id, Action::Activate));
+                    let room = inner.width.saturating_sub(text.width() as u16 + 1);
+                    if field.presentation == Some(Presentation::Slider) && room >= 5 && max > min {
+                        let span = i64::from(*max) - i64::from(*min);
+                        let mark =
+                            (i64::from(*current) - i64::from(*min)) * i64::from(room - 1) / span;
+                        for x in 0..room {
+                            let cell = Rect {
+                                width: 1,
+                                ..skip(inner, x)
+                            };
+                            let pos = i64::from(x);
+                            let symbol = if pos == mark {
+                                "●"
+                            } else if pos < mark {
+                                "━"
+                            } else {
+                                "─"
+                            };
+                            put(f, cell, symbol, accent);
+                            let n = i64::from(*min)
+                                + (pos * span + i64::from(room - 1) / 2) / i64::from(room - 1);
+                            self.bind(
+                                cell,
+                                Intent::on(&field.id, Action::Set(Value::Number(n as i32))),
+                            );
+                        }
+                        put(f, skip(inner, room + 1), &text, accent);
+                    } else {
                         let pad = inner.width.saturating_sub(text.width() as u16) / 2;
                         put(f, skip(inner, pad), &text, accent);
-                        self.bind(inner, Intent::on(&field.id, Action::Activate));
                     }
-                    Control::Choice { .. } => {
-                        put(
-                            f,
-                            value,
-                            &format!("▾ {}", field.control.formatted()),
-                            accent,
-                        );
+                }
+                Control::Choice {
+                    options,
+                    value: current,
+                } if field.presentation == Some(Presentation::Segments)
+                    && options.iter().map(|o| o.label.width() + 2).sum::<usize>()
+                        <= usize::from(value.width) =>
+                {
+                    self.bind(
+                        line,
+                        Intent::Select {
+                            id: field.id.clone(),
+                        },
+                    );
+                    for opt in options {
+                        let label = if opt.key == *current {
+                            format!("[{}]", opt.label)
+                        } else {
+                            format!(" {} ", opt.label)
+                        };
+                        let width = label.width() as u16;
+                        let part = Rect { width, ..value };
+                        put(f, part, &label, accent);
                         self.bind(
-                            line,
-                            Intent::Select {
-                                id: field.id.clone(),
-                            },
+                            part,
+                            Intent::on(&field.id, Action::Set(Value::Text(opt.key.clone()))),
                         );
+                        value = skip(value, width);
                     }
-                    Control::Text { value: content, .. } => {
-                        value.width -= 1;
-                        put(
-                            f,
-                            value,
-                            if content.is_empty() { "…" } else { content },
-                            accent,
-                        );
-                        self.hits.push(Hit {
-                            rect: value,
-                            target: Target::Caret {
-                                id: Some(field.id.clone()),
-                            },
-                        });
-                    }
-                    Control::Switch { value: checked } => {
-                        put(
-                            f,
-                            value,
-                            if *checked { "[x] 开启" } else { "[ ] 关闭" },
-                            accent,
-                        );
-                        self.bind(line, Intent::on(&field.id, Action::Toggle));
-                    }
-                    Control::Button => {
-                        put(f, value, "[ 执行 ]", accent);
-                        self.bind(line, Intent::on(&field.id, Action::Activate));
-                    }
+                }
+                Control::Choice { .. } => {
+                    put(
+                        f,
+                        value,
+                        &format!("▾ {}", field.control.formatted()),
+                        accent,
+                    );
+                    self.bind(
+                        line,
+                        Intent::Select {
+                            id: field.id.clone(),
+                        },
+                    );
+                }
+                Control::Text { value: content, .. } => {
+                    value.width -= 1;
+                    put(
+                        f,
+                        value,
+                        if content.is_empty() { "…" } else { content },
+                        accent,
+                    );
+                    self.hits.push(Hit {
+                        rect: value,
+                        target: Target::Caret {
+                            id: Some(field.id.clone()),
+                        },
+                    });
+                }
+                Control::Switch { value: checked } => {
+                    put(
+                        f,
+                        value,
+                        if *checked { "[x] 开启" } else { "[ ] 关闭" },
+                        accent,
+                    );
+                    self.bind(line, Intent::on(&field.id, Action::Toggle));
+                }
+                Control::Button => {
+                    put(f, value, "[ 执行 ]", accent);
+                    self.bind(line, Intent::on(&field.id, Action::Activate));
                 }
             }
-            if stride == 2 {
-                let detail = skip(row(a, j as u16 * stride + 1), 3);
-                self.bind(detail, Intent::on(&field.id, Action::Focus));
-                if let Some(error) = s.errors().get(&field.id) {
-                    put(f, detail, error, t.error)
-                } else {
-                    put(f, detail, &field.help, t.muted)
-                }
+        }
+        if a.height == 2 {
+            let detail = skip(row(a, 1), 3);
+            self.bind(detail, Intent::on(&field.id, Action::Focus));
+            if let Some(error) = s.errors().get(&field.id) {
+                put(f, detail, error, t.error);
+            } else {
+                put(f, detail, &field.help, t.muted);
             }
         }
     }

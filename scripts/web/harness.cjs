@@ -11,7 +11,7 @@ async function serve() {
     const pathname = new URL(request.url, 'http://127.0.0.1/').pathname;
     const rel = pathname.endsWith('/') ? pathname + 'index.html' : pathname;
     const mime = types[path.extname(rel)];
-    if (!mime || !/^\/(profile\/)?[\w.-]+$/.test(rel)) {
+    if (!mime || !/^\/((profile|studio)\/)?[\w.-]+$/.test(rel)) {
       response.writeHead(404).end();
       return;
     }
@@ -76,4 +76,16 @@ async function atWidth(page, width, height = 550) {
     'horizontal overflow at ' + width + ' × ' + height);
 }
 
-module.exports = {serve, pageFor, atWidth, audit};
+async function targets(page, scope = 'body') {
+  const small = await page.locator(scope).evaluate(root =>
+    [...root.querySelectorAll('button, a, input, select')].flatMap(node => {
+      const r = node.getBoundingClientRect();
+      if (!r.width || !r.height || node.disabled) return [];
+      if (r.width >= 43.9 && r.height >= 43.9) return [];
+      return [[node.id || node.textContent, r.width, r.height]];
+    })
+  );
+  assert.deepEqual(small, []);
+}
+
+module.exports = {serve, pageFor, atWidth, audit, targets};

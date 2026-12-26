@@ -18,19 +18,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn default_file(id: &str) -> io::Result<PathBuf> {
-    let dir = env::var_os("XDG_CONFIG_HOME")
-        .filter(|p| !p.is_empty())
-        .or_else(|| env::var_os("APPDATA").filter(|p| !p.is_empty()))
-        .map(PathBuf::from)
-        .or_else(|| {
-            env::var_os("HOME")
-                .filter(|p| !p.is_empty())
-                .map(|p| PathBuf::from(p).join(".config"))
-        })
-        .ok_or_else(|| io::Error::other("找不到配置目录，请指定 --state 路径或 --memory"))?;
-    Ok(dir.join("cellweft").join(format!("{id}.json")))
-}
+use cellweft_host::default_file;
 
 pub fn run(mut s: Session) -> io::Result<()> {
     let mut args = env::args_os().skip(1);
@@ -56,8 +44,9 @@ pub fn run(mut s: Session) -> io::Result<()> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "{} · CellWeft\n--linear / --accessible  逐行读写\n--touch / --no-touch  触摸操作栏和滑动选项\n--no-motion  关闭动画\n--memory  不读写磁盘\n--state PATH  指定状态文件\n--snapshot  打印语义快照后退出\n方向键和 Tab 导航，回车编辑，/ 查找，F6 转线性模式，q 退出。",
-                    s.title()
+                    "{} · {}\n--linear / --accessible  逐行读写\n--touch / --no-touch  触摸操作栏和滑动选项\n--no-motion  关闭动画\n--memory  不读写磁盘\n--state PATH  指定状态文件\n--snapshot  打印语义快照后退出\n方向键和 Tab 导航，回车编辑，/ 查找，F6 转线性模式，q 退出。",
+                    s.title(),
+                    s.brand_name()
                 );
                 return Ok(());
             }

@@ -18,7 +18,7 @@ pub mod linear;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
-pub mod storage;
+pub use cellweft_host::storage;
 #[cfg(target_arch = "wasm32")]
 mod web;
 

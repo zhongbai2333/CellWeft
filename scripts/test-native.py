@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -143,12 +144,15 @@ def terminal(binary, path, interact, touch=False):
         return f"process={proc.poll()} tail={output[-520:]!r}"
 
     def expect(token):
-        if isinstance(token, str):
+        as_text = isinstance(token, str)
+        if as_text:
             token = token.encode("utf-8")
 
         def found():
             drain()
-            return token in output
+            # Ratatui may reposition the cursor between double-width glyphs.
+            text = re.sub(rb"\x1b\[[0-?]*[ -/]*[@-~]", b"", output) if as_text else output
+            return token in text
 
         wait_until(found, diagnostic)
 
@@ -251,6 +255,44 @@ def interactive(settings, directory):
     print("passed PTY touch gestures, soft control keys and slide-off protection")
 
 
+def composed(studio, directory):
+    linear_file = directory / "studio-linear.json"
+    out = linear(studio, ["--accessible", "--state", linear_file], [
+        "list", "set 19", "go align", "+", "view", "back", "save", "q"
+    ])
+    for label in ["正文段落", "章节标题", "方案管理", "样式预览", "已保存"]:
+        assert label in out, (label, out)
+    assert read(linear_file)["fields"]["align"] == "right"
+    snap = json.loads(linear(studio, ["--snapshot", "--state", linear_file], []))
+    assert snap["layout"]["children"][0]["columns"] == 2
+    assert snap["form"]["nodes"][0]["presentation"] == "slider"
+    assert snap["form"]["nodes"][4]["presentation"] == "segments"
+    print("passed linear group descriptions, slider and segmented choice")
+    if os.name != "posix":
+        return
+
+    pty_file = directory / "studio-terminal.json"
+
+    def layout(send, resize, expect):
+        expect("正文段落")
+        expect("章节标题")
+        send("\x1b[C")
+        for _ in range(4):
+            send("\x1b[B")
+        resize(34, 13)
+        time.sleep(.08)
+        send("\x1b[C")
+        resize(106, 28)
+        time.sleep(.08)
+        send("\x13")
+        wait_until(pty_file.exists, lambda: "studio did not save")
+        send("q")
+
+    terminal(studio, pty_file, layout)
+    assert read(pty_file) == read(linear_file), read(pty_file)
+    print("passed PTY layout reflow and parity with linear output")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, default=Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug")
@@ -260,6 +302,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="cellweft-") as directory:
         transcript(settings, profile, Path(directory))
         progress_while_reading(profile)
+        composed(args.bin_dir / ("cellweft-studio" + suffix), Path(directory))
         if os.name == "posix":
             interactive(settings, Path(directory))
 
