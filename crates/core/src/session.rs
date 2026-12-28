@@ -277,6 +277,7 @@ pub struct Session {
     undo: VecDeque<Edit>,
     redo: Vec<Edit>,
     dialog: Option<Dialog>,
+    exit_warning: Option<String>,
     job: Option<Job>,
     queue: VecDeque<Job>,
     records: VecDeque<crate::TaskRecord>,
@@ -349,6 +350,7 @@ impl Session {
             undo: VecDeque::new(),
             redo: Vec::new(),
             dialog: None,
+            exit_warning: None,
             job: None,
             queue: VecDeque::new(),
             records: VecDeque::new(),
@@ -991,7 +993,7 @@ impl Session {
             Resume(bookmark) => self.restore_bookmark(&bookmark)?,
             Discard | Quit => {
                 let quit = matches!(intent, Quit);
-                if !self.dirty() && self.job.is_none() {
+                if !self.dirty() && self.job.is_none() && !(quit && self.exit_warning.is_some()) {
                     if quit {
                         return Ok(Signal::Exit);
                     }

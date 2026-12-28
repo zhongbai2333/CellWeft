@@ -159,6 +159,31 @@ impl Session {
             self.task_notice = background;
         }
     }
+    /// Request confirmation before a normal Quit while the host owns work
+    /// outside CellWeft. Pass None when leaving is safe again. The warning
+    /// is local to this session and does not affect Discard or saved data.
+    /// The host remains responsible for shutting down its own workers.
+    pub fn set_exit_warning(&mut self, warning: Option<&str>) {
+        let text = warning.map(str::trim).filter(|s| !s.is_empty());
+        if self.exit_warning.as_deref() == text {
+            return;
+        }
+        let next = text.map(|s| s.replace(char::is_control, " "));
+        if self.exit_warning == next {
+            return;
+        }
+        self.exit_warning = next;
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.kind == DialogKind::Quit)
+        {
+            // Never carry a destructive selection across changed consequences.
+            self.dialog = Some(self.exit_confirmation(true));
+            self.layout_changed();
+        }
+    }
+
     pub(super) fn exit_confirmation(&self, quit: bool) -> Dialog {
         let kind = if quit {
             DialogKind::Quit
@@ -172,7 +197,7 @@ impl Session {
         } else {
             "放弃本次修改？"
         };
-        let body = if self.background_running() {
+        let mut body = if self.background_running() {
             stay.label = "保留任务".into();
             title = if quit {
                 "停止全部任务并退出？"
@@ -201,6 +226,11 @@ impl Session {
             "将取消正在运行的任务，并恢复上次保存的内容。".into()
         } else if self.dirty() {
             "将恢复上次保存的设置，此操作无法撤销。".into()
+        } else if quit && self.exit_warning.is_some() {
+            title = "确认退出？";
+            stay.label = "继续使用".into();
+            confirm.label = "确认退出".into();
+            String::new()
         } else if quit {
             title = "退出应用？";
             stay.label = "留下".into();
@@ -214,6 +244,12 @@ impl Session {
                 vec![Entry::new("返回", "Esc", Intent::Back)],
             );
         };
+        if quit && let Some(warning) = &self.exit_warning {
+            if !body.is_empty() {
+                body.push(' ');
+            }
+            body.push_str(warning);
+        }
         Dialog::new(kind, title, body, vec![stay, confirm])
     }
     fn task_summary(&self) -> String {

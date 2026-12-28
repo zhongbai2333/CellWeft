@@ -163,6 +163,50 @@ fn no_wire_bypass_for_confirmations() {
 }
 
 #[test]
+fn host_exit_warning_is_transient_and_starts_at_the_safe_choice() {
+    let mut s = fixture();
+    let document = s.document();
+    s.set_exit_warning(Some("导出仍在写文件。"));
+    assert_eq!(s.document(), document);
+    assert!(!s.dirty());
+    s.send(Intent::Discard).unwrap();
+    assert!(s.dialog().is_none());
+    assert_eq!(s.send(Intent::Quit).unwrap(), Signal::None);
+    assert_eq!(s.dialog().unwrap().body, "导出仍在写文件。");
+    assert_eq!(s.send(Action::Activate).unwrap(), Signal::None);
+    assert!(s.dialog().is_none());
+
+    s.send(Intent::Quit).unwrap();
+    s.send(Action::Next).unwrap();
+    s.set_exit_warning(Some("导出仍在写文件。"));
+    assert_eq!(s.dialog().unwrap().index, 1);
+    let mut surface = grid::Surface::default();
+    let frame = surface.render(&s, grid::Metrics::pointer(80, 24), 0);
+    let old_exit = grid::Event::new(frame.version, "pick:1");
+    s.set_exit_warning(Some("另一个任务仍在运行。"));
+    assert_eq!(s.dialog().unwrap().index, 0);
+    assert_eq!(surface.dispatch(&mut s, old_exit), Err(Reject::Stale));
+    s.send(Action::Next).unwrap();
+    s.set_exit_warning(None);
+    assert_eq!(s.dialog().unwrap().index, 0);
+    assert!(!s.dialog().unwrap().body.contains("仍在运行"));
+    s.send(Intent::Back).unwrap();
+    assert_eq!(s.send(Intent::Quit).unwrap(), Signal::Exit);
+}
+
+#[test]
+fn host_exit_warning_preserves_unsaved_changes_and_accepts_explicit_exit() {
+    let mut s = fixture();
+    s.set_exit_warning(Some("任务会中止。"));
+    s.send(Intent::Art).unwrap();
+    s.send(Intent::Quit).unwrap();
+    let d = s.dialog().unwrap();
+    assert!(d.body.contains("任务会中止"));
+    assert!(d.title.contains("修改"));
+    assert_eq!(s.send(Intent::Pick { index: 1 }).unwrap(), Signal::Exit);
+}
+
+#[test]
 fn task_snapshot_expires_on_change_but_not_on_focus_or_theme() {
     let mut s = fixture();
     s.send(Intent::on("count", Action::Increase)).unwrap();
