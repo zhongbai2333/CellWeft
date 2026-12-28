@@ -21,6 +21,8 @@ pub mod linear;
 mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use cellweft_host::storage;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::{TerminalOptions, run_interactive};
 #[cfg(target_arch = "wasm32")]
 mod web;
 

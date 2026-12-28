@@ -129,6 +129,10 @@ cellweft = { path = "../CellWeft/crates/cellweft" }
 
 只做自己的宿主时，可直接依赖 `../CellWeft/crates/core` 中的 `cellweft-core`。若使用默认终端宿主但无需系统剪贴板，把 `default-features = false` 加进 `cellweft` 的依赖选项，终端原生粘贴仍可用。
 
+已有程序自己解析参数时，调用 `cellweft::run_interactive(&mut session, options, update)`。`TerminalOptions` 分别控制 `linear`、`touch` 和 `reduced_motion`。它不会读取进程参数或打开状态文件。常规保存仅记录会话内的值，应用配置仍由业务代码写入。
+
+`update` 在界面线程上接收 `&mut Session`。可用 `try_recv` 读取后台消息，更新动态标签的数据后调用 `refresh_view()`，有结果时用 `notify` 播报一次。工作未结束时返回 `Some(Duration::from_millis(150))`，空闲返回 `None`。不要在这个回调里阻塞等待。普通页面可直接传 `|_| None`。输入输出重定向会进入线性模式，应用若只允许交互操作，应在进入宿主前自行检查终端。参见[可运行示例与宿主实现](../crates/cellweft/src/native.rs)。
+
 需要把字符界面嵌入现有 HTTP 服务时，可以让服务端持有 `Session` 和 `cellweft::surface::Surface`，由 `cellweft::web_assets::GRID_JS` 与 `STYLES_CSS` 提供匹配版本的绘制工具和样式。`web/grid.js` 暴露测量、绘制、分区和语义控件对齐函数，完整的浏览器事件处理可参考 [web/host.js](../web/host.js)。服务端负责鉴权、会话隔离、事件校验和并发控制。网页不能把表单的可见性当成授权边界。静态 Web 示例无需搭建此服务。
 
 ## 完整的最小应用

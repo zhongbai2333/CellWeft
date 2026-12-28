@@ -133,12 +133,75 @@ pub fn run(mut s: Session) -> io::Result<()> {
         println!();
         return Ok(());
     }
-    if text
+    drive(
+        &mut s,
+        &mut store,
+        TerminalOptions {
+            linear: text,
+            touch,
+            reduced_motion: no_motion,
+        },
+        &mut |_| None,
+    )
+}
+
+/// Host options for applications which already own their command-line parser.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TerminalOptions {
+    /// Start in line-oriented mode, without opening the alternate screen.
+    pub linear: bool,
+    /// Enlarge targets and treat mouse reports as touch gestures.
+    pub touch: bool,
+    /// Avoid decorative animation, including over a remote connection.
+    pub reduced_motion: bool,
+}
+
+/// Drive an existing session without parsing arguments or opening a state file.
+///
+/// `update` runs on the UI thread before drawing and after input. Drain available
+/// application messages without blocking, call [Session::refresh_view] after
+/// changing externally held labels, and return the next desired wakeup. Return
+/// `None` when idle. A redraw can happen sooner on input or animation. Only new
+/// notices and reading positions are announced by the linear host.
+///
+/// Like [crate::run], this owns the terminal until exit. F6 transfers the draft
+/// to linear mode. Redirected input or output selects linear mode automatically.
+/// Check your own interactive-only policy before calling this function.
+///
+/// ```no_run
+/// use cellweft::{Field, Session, TerminalOptions, run_interactive};
+/// let mut page = Session::new("prefs", "Settings", vec![
+///     Field::switch("alerts", "Alerts", true),
+/// ]).unwrap();
+/// run_interactive(&mut page, TerminalOptions::default(), |_| None)?;
+/// # Ok::<_, std::io::Error>(())
+/// ```
+pub fn run_interactive(
+    session: &mut Session,
+    options: TerminalOptions,
+    mut update: impl FnMut(&mut Session) -> Option<Duration>,
+) -> io::Result<()> {
+    drive(session, &mut Store::default(), options, &mut update)
+}
+
+pub(crate) type UpdateHook<'a> = dyn FnMut(&mut Session) -> Option<Duration> + 'a;
+
+pub(crate) fn poll_app(s: &mut Session, update: &mut UpdateHook<'_>) -> Option<Duration> {
+    update(s).map(|delay| delay.max(Duration::from_millis(16)))
+}
+
+fn drive(
+    s: &mut Session,
+    store: &mut Store,
+    options: TerminalOptions,
+    update: &mut UpdateHook<'_>,
+) -> io::Result<()> {
+    if options.linear
         || !io::stdin().is_terminal()
         || !io::stdout().is_terminal()
-        || terminal(&mut s, &mut store, no_motion, touch)?
+        || terminal(s, store, options.reduced_motion, options.touch, update)?
     {
-        linear::run(&mut s, &mut store)?;
+        linear::run(s, store, update)?;
     }
     Ok(())
 }
@@ -281,7 +344,13 @@ fn next_event(grid: &mut Grid, touch: bool, wait: Option<Duration>) -> io::Resul
     }
 }
 
-fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) -> io::Result<bool> {
+fn terminal(
+    s: &mut Session,
+    store: &mut Store,
+    no_motion: bool,
+    touch: bool,
+    update: &mut UpdateHook<'_>,
+) -> io::Result<bool> {
     let _restore = Restore;
     let mut term = ratatui::try_init()?;
     execute!(
@@ -306,6 +375,12 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) ->
             let _ = s.advance(ticket);
             tick = Instant::now();
         }
+        let view = s.view_token().clone();
+        let app = poll_app(s, update);
+        if s.view_token() != &view {
+            input = Input::default();
+            grid.invalidate();
+        }
         let start = Instant::now();
         let time =
             crate::surface::FrameTime::at(epoch.elapsed().as_millis() as u64).reduced(no_motion);
@@ -317,7 +392,7 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) ->
         let task = s
             .progress()
             .map(|_| Duration::from_millis(90).saturating_sub(tick.elapsed()));
-        let wait = animation.into_iter().chain(task).min();
+        let wait = animation.into_iter().chain(task).chain(app).min();
         let Some(event) = next_event(&mut grid, touch, wait)? else {
             continue;
         };

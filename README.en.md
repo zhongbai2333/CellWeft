@@ -55,6 +55,8 @@ pub fn page() -> Session {
 
 Run `./cw desktop` for a desktop window or `./cw scene 40x32 --touch` to inspect a touch layout. The native mobile hosts use Kotlin Compose and SwiftUI with a local Rust library. Each requires its own platform SDK. No embedded browser is required.
 
+Applications with their own argument parser can embed the native terminal with `cellweft::run_interactive` and `TerminalOptions`. The nonblocking update callback returns an optional delay until its next wakeup. This entry point keeps form storage in memory and does not consume process arguments.
+
 ## Build the static Web demo
 
 Run these commands from the CellWeft repository with rustup installed. Match the wasm-bindgen CLI to the version in Cargo.lock.

@@ -405,7 +405,38 @@ fn welcome(s: &Session, out: &mut impl Write) -> io::Result<()> {
     )
 }
 
-pub(crate) fn run(s: &mut Session, store: &mut Store) -> io::Result<()> {
+fn poll_app(
+    s: &mut Session,
+    out: &mut impl Write,
+    update: &mut crate::native::UpdateHook<'_>,
+) -> io::Result<Option<Duration>> {
+    let page = s.view_token().clone();
+    let serial = s.notice().serial;
+    let position = reading_position(s);
+    let next = crate::native::poll_app(s, update);
+    let changed = page != *s.view_token();
+    let moved = changed || position != reading_position(s);
+    let notice = serial != s.notice().serial;
+    if notice && !(moved && field_reads_notice(s)) && !s.notice().text.is_empty() {
+        writeln!(out, "{}", s.notice().text)?;
+    }
+    if changed && let Some(label) = lead(s) {
+        writeln!(out, "{label}")?;
+    }
+    if moved {
+        writeln!(out, "{}", describe(s))?;
+    }
+    if moved || notice {
+        out.flush()?;
+    }
+    Ok(next)
+}
+
+pub(crate) fn run(
+    s: &mut Session,
+    store: &mut Store,
+    update: &mut crate::native::UpdateHook<'_>,
+) -> io::Result<()> {
     let (tx, rx) = mpsc::sync_channel(8);
     std::thread::spawn(move || {
         for line in io::stdin().lock().lines() {
@@ -420,6 +451,7 @@ pub(crate) fn run(s: &mut Session, store: &mut Store) -> io::Result<()> {
     let mut tick = Instant::now();
     let interval = Duration::from_millis(90);
     loop {
+        let wake = poll_app(s, &mut out, update)?;
         let line = if let Some(job) = s.progress() {
             // Repeated status requests cannot postpone work indefinitely.
             let left = interval.saturating_sub(tick.elapsed());
@@ -441,7 +473,14 @@ pub(crate) fn run(s: &mut Session, store: &mut Store) -> io::Result<()> {
                 }
                 continue;
             }
-            match rx.recv_timeout(left) {
+            match rx.recv_timeout(wake.map_or(left, |time| time.min(left))) {
+                Ok(v) => v,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        } else if let Some(delay) = wake {
+            tick = Instant::now();
+            match rx.recv_timeout(delay) {
                 Ok(v) => v,
                 Err(mpsc::RecvTimeoutError::Timeout) => continue,
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -463,6 +502,23 @@ pub(crate) fn run(s: &mut Session, store: &mut Store) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::Field;
+
+    #[test]
+    fn host_updates_announce_once_and_cannot_request_a_busy_loop() {
+        let mut s = Session::new("host", "Host", vec![Field::switch("a", "A", false)]).unwrap();
+        let mut transcript = Vec::new();
+        let wake = poll_app(&mut s, &mut transcript, &mut |s| {
+            s.notify("ready", false);
+            Some(Duration::ZERO)
+        })
+        .unwrap();
+        assert!(wake.unwrap() >= Duration::from_millis(16));
+        assert_eq!(
+            poll_app(&mut s, &mut transcript, &mut |_| None).unwrap(),
+            None
+        );
+        assert_eq!(String::from_utf8(transcript).unwrap(), "ready\n");
+    }
 
     #[cfg(feature = "components")]
     #[test]
