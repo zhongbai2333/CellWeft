@@ -82,6 +82,30 @@ struct Painted<'a> {
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
+
+// Identifiers must remain positive on hosts with signed 64-bit integers.
+// No session state is shared across threads, only the counter is global.
+fn allocate_handle(next: &AtomicU64) -> Result<u64, &'static str> {
+    let mut id = next.load(Ordering::Relaxed);
+    while id < i64::MAX as u64 {
+        match next.compare_exchange_weak(id, id + 1, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(previous) => return Ok(previous),
+            Err(current) => id = current,
+        }
+    }
+    Err("会话数量超出限制")
+}
+
+#[test]
+fn exhausted_handles_never_wrap_or_reuse_an_identifier() {
+    let last = i64::MAX as u64 - 1;
+    let next = AtomicU64::new(last);
+    assert_eq!(allocate_handle(&next), Ok(last));
+    assert!(allocate_handle(&next).is_err());
+    assert!(allocate_handle(&next).is_err());
+    assert_eq!(next.load(Ordering::Relaxed), last + 1);
+}
+
 thread_local! {
     static SESSIONS: RefCell<HashMap<u64,Host>> = RefCell::new(HashMap::new());
 }
@@ -109,11 +133,7 @@ fn run(text: &str, factory: Factory) -> Result<String, &'static str> {
                     }
                     Some(_) => return Err("存储目录需要绝对路径"),
                 };
-                let handle = NEXT
-                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |id| {
-                        (id < i64::MAX as u64).then_some(id + 1)
-                    })
-                    .map_err(|_| "会话数量超出限制")?;
+                let handle = allocate_handle(&NEXT)?;
                 sessions.insert(handle, Host::open(session, path));
                 (handle, Effect::Updated)
             }
