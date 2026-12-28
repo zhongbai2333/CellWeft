@@ -4,22 +4,28 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 cellweft-core.workspace = true
-cellweft-ratatui.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+cellweft-ratatui.workspace = true
 ratatui = { workspace = true, features = ["crossterm_0_29"] }
 cellweft-host.workspace = true
 arboard = { version = "3.6", default-features = false, optional = true }
 
 [features]
 default = ["clipboard"]
+components = ["cellweft-core/components"]
+widgets = ["cellweft-core/widgets"]
+art = ["cellweft-core/art"]
+motion = ["cellweft-core/motion"]
+full = ["widgets", "art", "motion"]
 clipboard = ["dep:arboard"]
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-ratzilla = "0.3.1"
 wasm-bindgen = "0.2"
 web-sys = { version = "0.3", features = ["Window", "Storage"] }

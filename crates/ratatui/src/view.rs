@@ -1,23 +1,23 @@
-use crate::{
-    Input, Key,
-    plan::{Content, Plan},
-};
+mod multiline;
+use crate::{Input, Key};
 use cellweft_core::{
-    Action, Control, Dialog, DialogKind, Editor, Field, Intent, Presentation, Reject, Session,
-    Signal, Theme, Value,
+    Action, Control, DialogKind, Editor, Intent, Reject, Session, Signal, Theme,
+    grid::{FrameTime, Metrics, Scene, Surface},
 };
 use ratatui::{
     Frame,
     layout::{Alignment, Position, Rect},
     style::{Color, Modifier, Style},
-    widgets::{Block, BorderType, Clear, Paragraph, Wrap},
+    widgets::{Block, Paragraph},
 };
-use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 
 #[derive(Clone, PartialEq, Eq)]
 enum Target {
+    Line { start: usize, end: usize },
     Send(Intent),
+    Passive(Intent),
+    Track(Box<cellweft_core::grid::Region>),
     Press(Key),
     Scroll(isize),
     Caret { id: Option<String> },
@@ -32,6 +32,8 @@ struct Contact {
     x: u16,
     y: u16,
     moved: bool,
+    current: (u16, u16),
+    revision: u64,
     target: Option<Target>,
 }
 
@@ -40,15 +42,24 @@ struct Contact {
 #[derive(Default)]
 pub struct Grid {
     hits: Vec<Hit>,
+    owner: Option<cellweft_core::SessionToken>,
+    draft: Option<cellweft_core::SessionToken>,
+    page: String,
+    positions: std::collections::BTreeMap<String, (usize, usize, bool)>,
     generation: u64,
     revision: u64,
     offset: usize,
-    embedded: bool,
+    manual: bool,
+    page_step: usize,
+    editor_width: u16,
     touch: bool,
-    touch_hints: bool,
+    animated: bool,
+    next_ms: Option<u32>,
+    surface: Surface,
     text_offset: usize,
     text_max: usize,
     contact: Option<Contact>,
+    hover: Option<Rect>,
 }
 
 impl Grid {
@@ -60,21 +71,15 @@ impl Grid {
         }
     }
 
-    /// An embedded surface leaves process and browser shortcuts to its parent.
-    pub fn embedded() -> Self {
-        Self {
-            embedded: true,
-            ..Self::default()
-        }
-    }
-
-    /// The outer host may provide touch buttons of its own.
-    pub fn set_touch_hints(&mut self, enabled: bool) {
-        self.touch_hints = enabled;
-    }
-
     pub fn generation(&self) -> u64 {
         self.generation
+    }
+    /// Whether the last paint allocated visible space for moving artwork.
+    pub fn animated(&self) -> bool {
+        self.animated
+    }
+    pub fn next_ms(&self) -> Option<u32> {
+        self.next_ms
     }
     fn scroll_text(&mut self, delta: isize) {
         self.text_offset = self
@@ -85,10 +90,31 @@ impl Grid {
     /// Directional navigation through wrapped read-only panels is local to
     /// a particular viewport. Other keys go straight to the shared adapter.
     pub fn key(&mut self, s: &mut Session, input: &mut Input, key: Key) -> Result<Signal, Reject> {
-        if s.dialog()
-            .is_some_and(|d| matches!(d.kind, DialogKind::Panel | DialogKind::Help))
+        self.contact = None;
+        self.hover = None;
+        input.bind(s)?;
+        let step = self.page_step.max(1);
+        if let Some(editor) = input.multiline_mut() {
+            let delta = match key {
+                Key::Up => -1,
+                Key::Down => 1,
+                Key::PageUp => -(step as isize),
+                Key::PageDown => step as isize,
+                _ => return input.key(s, key),
+            };
+            multiline::vertical(editor, self.editor_width.max(2), delta);
+            return Ok(Signal::None);
+        }
+        if s.dialog().is_some_and(|d| {
+            matches!(
+                d.kind,
+                DialogKind::Panel | DialogKind::Help | DialogKind::Records
+            )
+        }) || s.dialog().is_none() && s.form().current().is_none()
         {
             match key {
+                Key::PageUp => self.scroll_text(-(step as isize)),
+                Key::PageDown => self.scroll_text(step as isize),
                 Key::Up => self.scroll_text(-1),
                 Key::Down => self.scroll_text(1),
                 Key::Move(cellweft_core::Motion::Start, _) => self.text_offset = 0,
@@ -97,14 +123,28 @@ impl Grid {
             }
             return Ok(Signal::None);
         }
+        self.manual =
+            s.dialog().is_none() && !input.in_text() && matches!(key, Key::PageUp | Key::PageDown);
+        if self.manual {
+            self.offset = if key == Key::PageUp {
+                self.offset.saturating_sub(step)
+            } else {
+                self.offset.saturating_add(step)
+            };
+            return Ok(Signal::None);
+        }
         input.key(s, key)
     }
     pub fn invalidate(&mut self) {
         self.contact = None;
+        self.hover = None;
+        self.manual = false;
         self.clear_map();
     }
 
     fn clear_map(&mut self) {
+        self.animated = false;
+        self.next_ms = None;
         self.generation = self.generation.wrapping_add(1);
         self.hits.clear();
     }
@@ -117,19 +157,62 @@ impl Grid {
             .map(|hit| &hit.target)
     }
 
+    /// Repaint on region changes only, not for every mouse packet.
+    pub fn hover(&mut self, x: u16, y: u16) -> bool {
+        let next = self.feedback_rect(x, y);
+        let changed = self.hover != next;
+        self.hover = next;
+        changed
+    }
+
+    fn feedback_rect(&self, x: u16, y: u16) -> Option<Rect> {
+        let hit = self
+            .hits
+            .iter()
+            .rev()
+            .find(|h| h.rect.contains(Position::new(x, y)))?;
+        match hit.target {
+            Target::Passive(_) | Target::Caret { .. } | Target::Line { .. } => None,
+            _ => Some(hit.rect),
+        }
+    }
+
+    fn feedback(&self, f: &mut Frame, [hover, pressed]: [u32; 2]) {
+        if let Some(c) = &self.contact {
+            let (x, y) = c.current;
+            if c.moved || c.revision != self.revision || self.at(x, y) != c.target.as_ref() {
+                return;
+            }
+            if let Some(mut r) = self.feedback_rect(x, y) {
+                if matches!(c.target, Some(Target::Track(_))) {
+                    r.x = x;
+                    r.width = 1;
+                }
+                emphasize(f, r, pressed, Modifier::BOLD | Modifier::REVERSED);
+            }
+        } else if let Some(r) = self.hover {
+            emphasize(f, r, hover, Modifier::UNDERLINED);
+        }
+    }
+
     /// A touch is provisional until release. Repaints may happen during the
     /// gesture. Only activate a target still under the finger on release.
     pub fn touch_start(&mut self, x: u16, y: u16) {
+        self.hover = None;
         self.contact = Some(Contact {
             x,
             y,
             moved: false,
+            current: (x, y),
+            revision: self.revision,
             target: self.at(x, y).cloned(),
         });
     }
     pub fn touch_move(&mut self, x: u16, y: u16) {
         if let Some(c) = &mut self.contact {
-            c.moved |= c.y.abs_diff(y) > 1 || c.x.abs_diff(x) > 2;
+            c.current = (x, y);
+            c.moved |= c.y.abs_diff(y) > 1
+                || c.x.abs_diff(x) > 2 && !matches!(c.target, Some(Target::Track(_)));
         }
     }
     pub fn touch_end(
@@ -143,8 +226,11 @@ impl Grid {
         let Some(c) = self.contact.take() else {
             return Ok(Signal::None);
         };
+        if self.owner.as_ref() != Some(s.view_token()) || c.revision != s.revision() {
+            return Err(Reject::Stale);
+        }
         if c.moved {
-            if c.y.abs_diff(y) >= 2 && c.y.abs_diff(y) > c.x.abs_diff(x) / 2 {
+            if self.touch && c.y.abs_diff(y) >= 2 && c.y.abs_diff(y) > c.x.abs_diff(x) / 2 {
                 return self.key(s, input, if y < c.y { Key::Down } else { Key::Up });
             }
             return Ok(Signal::None);
@@ -168,9 +254,14 @@ impl Grid {
         s: &mut Session,
         input: &mut Input,
     ) -> Result<Signal, Reject> {
-        if version != self.generation || self.revision != s.revision() {
+        if self.owner.as_ref() != Some(s.view_token())
+            || version != self.generation
+            || self.revision != s.revision()
+        {
             return Err(Reject::Stale);
         }
+        input.bind(s)?;
+        self.manual = false;
         let Some(hit) = self
             .hits
             .iter()
@@ -180,7 +271,19 @@ impl Grid {
             return Ok(Signal::None);
         };
         match &hit.target {
-            Target::Send(intent) => input.issue(s, intent.clone()),
+            Target::Line { start, end } => {
+                if let Some(e) = input.multiline_mut() {
+                    multiline::place(e, *start..*end, usize::from(x - hit.rect.x))?;
+                }
+                Ok(Signal::None)
+            }
+            Target::Send(intent) | Target::Passive(intent) => input.issue(s, intent.clone()),
+            Target::Track(node) => {
+                let intent = node
+                    .at(node.rect.x + (x - hit.rect.x))
+                    .ok_or(Reject::Unsupported)?;
+                input.issue(s, intent)
+            }
             Target::Press(key) => input.key(s, key.clone()),
             Target::Scroll(delta) => {
                 self.scroll_text(*delta);
@@ -199,14 +302,50 @@ impl Grid {
     }
 
     pub fn draw(&mut self, f: &mut Frame, s: &Session, input: &Input, phase: usize) {
+        self.draw_inner(f, s, input, phase, None)
+    }
+    pub fn draw_at(&mut self, f: &mut Frame, s: &Session, input: &Input, time: FrameTime) {
+        self.draw_inner(f, s, input, 0, Some(time))
+    }
+    fn draw_inner(
+        &mut self,
+        f: &mut Frame,
+        s: &Session,
+        input: &Input,
+        phase: usize,
+        time: Option<FrameTime>,
+    ) {
         self.clear_map();
-        self.revision = s.revision();
-        if !s
-            .dialog()
-            .is_some_and(|d| matches!(d.kind, DialogKind::Panel | DialogKind::Help))
-        {
-            self.text_offset = 0;
+        if self.owner.as_ref() != Some(s.view_token()) {
+            if self.draft.as_ref() != Some(s.token()) {
+                self.draft = Some(s.token().clone());
+                self.positions.clear();
+            } else if self.page != s.page_id() {
+                self.positions.insert(
+                    self.page.clone(),
+                    (self.offset, self.text_offset, self.manual),
+                );
+            }
+            self.page = s.page_id().to_owned();
+            (self.offset, self.text_offset, self.manual) =
+                self.positions.get(&self.page).copied().unwrap_or_default();
+            self.owner = Some(s.view_token().clone());
+            self.hover = None;
+            self.contact = None;
         }
+        // draw() borrows Input immutably. Do not paint a previous document's
+        // buffer while waiting for the next event to detach it.
+        let empty;
+        let input = if input.belongs_to(s) {
+            input
+        } else {
+            empty = Input::default();
+            &empty
+        };
+        if self.revision != s.revision() {
+            self.hover = None;
+        }
+        self.revision = s.revision();
         let t = s.theme();
         let a = f.area();
         paint(f, a, t.foreground, t.background);
@@ -214,172 +353,264 @@ impl Grid {
             put(f, a, "Min 24 x 6", t.warning);
             return;
         }
-        let view = center(a, a.width.min(118), a.height.min(34));
-        let pad = if view.width >= 64 { 3 } else { 1 };
-        let main = Rect::new(view.x + pad, view.y, view.width - 2 * pad, view.height);
-        let roomy = main.height >= 16;
-        let top = if roomy { 2 } else { 0 };
-        let mut header = row(main, top);
-        if self.touch {
-            let exit = tail(header, 6);
-            put(f, exit, " 退出", t.warning);
-            self.bind(exit, Intent::Quit);
-            header.width -= 7;
+        let view = a;
+        if let Some((_, editor)) = input.editing().filter(|(_, e)| e.multiline()) {
+            self.draw_multiline(f, s, editor, view);
+            self.feedback(f, s.feedback_colors());
+            return;
         }
-        let state = if s.dirty() {
-            "* 未保存"
+        let metrics = if self.touch {
+            Metrics::touch(view.width, view.height)
         } else {
-            "无修改"
+            Metrics::pointer(view.width, view.height)
         };
-        let show_state = header.width >= 46;
-        if show_state {
-            let end = format!("{}  /  {}", t.name, state);
-            let w = end.width().min(usize::from(header.width / 2)) as u16;
-            put(
-                f,
-                tail(header, w),
-                &end,
-                if s.dirty() { t.warning } else { t.muted },
-            );
-            header.width -= w + 1;
+        let mut surface = std::mem::take(&mut self.surface);
+        let snapshot;
+        let scene = if let Some(time) = time {
+            surface.terminal_at(s, metrics, time)
+        } else {
+            snapshot = Scene::terminal(s, metrics, phase);
+            &snapshot
+        };
+        self.animated = scene.animated && !input.in_text();
+        if self.animated {
+            self.next_ms = scene.next_ms;
         }
-        let title =
-            if header.width >= 30 && s.brand_name().width() + 14 <= usize::from(header.width) {
-                let mark = if !show_state && s.dirty() { " *" } else { "" };
-                format!(
-                    "▚  {}  /  {}{mark}",
-                    s.brand_name().to_ascii_uppercase(),
-                    s.title()
-                )
+        let reading = matches!(scene.scope, "help" | "panel")
+            || scene.scope == "main" && s.form().current().is_none();
+        let bottom = scene.rows - scene.end;
+        let visible = usize::from(view.height)
+            .saturating_sub(scene.start + bottom)
+            .max(1);
+        self.page_step = visible.saturating_sub(1).max(1);
+        let offset = if reading {
+            self.text_max = (scene.end - scene.start).saturating_sub(visible);
+            self.text_offset = self.text_offset.min(self.text_max);
+            self.text_offset
+        } else if self.manual && scene.scope == "main" {
+            self.offset = self
+                .offset
+                .min((scene.end - scene.start).saturating_sub(visible));
+            self.offset
+        } else {
+            self.text_offset = 0;
+            let focused = scene.region(&scene.focus);
+            let line = focused.map_or(0, |r| r.rect.y.saturating_sub(scene.start));
+            let h = focused.map_or(1, |r| r.rect.h);
+            let old = if scene.scope == "main" {
+                self.offset
             } else {
-                format!("{} {}", s.title(), if s.dirty() { "*" } else { "" })
+                0
             };
-        strong(f, header, &title, t.accent);
-        if roomy {
-            put(f, row(main, top + 1), s.subtitle_text(), t.muted);
-        }
-        let toolbar = top + if roomy { 3 } else { 1 };
-        if main.height >= 9 {
-            self.toolbar(f, row(main, toolbar), s);
-        }
-        let content_y = if main.height < 9 {
-            1
-        } else {
-            toolbar + if roomy { 2 } else { 1 }
+            let next = scroll(old, line + h - 1, scene.end - scene.start, visible).min(line);
+            if scene.scope == "main" {
+                self.offset = next;
+            }
+            next
         };
-        let pad_height = if self.touch && main.height >= 8 { 2 } else { 1 };
-        let footer = pad_height + if main.height >= 10 { 2 } else { 1 };
-        let mut contents = Rect::new(
-            main.x,
-            main.y + content_y,
-            main.width,
-            main.height - content_y - footer,
+        let map = |line: usize| -> Option<u16> {
+            let row = if line < scene.start {
+                line
+            } else if line >= scene.end {
+                usize::from(view.height) - bottom + (line - scene.end)
+            } else {
+                let local = (line - scene.start).checked_sub(offset)?;
+                if local >= visible {
+                    return None;
+                }
+                scene.start + local
+            };
+            (row < usize::from(view.height)).then_some(view.y + row as u16)
+        };
+        for ink in scene.all_ink() {
+            let r = ink.rect;
+            for line in r.y..r.end() {
+                if !ink.text.is_empty() && line != r.y + (r.h - 1) / 2 {
+                    continue;
+                }
+                let Some(y) = map(line) else { continue };
+                let rect = Rect::new(view.x + r.x, y, r.w, 1);
+                if ink.text.is_empty() {
+                    paint(f, rect, t.foreground, ink.color);
+                } else {
+                    let mut style = Style::default().fg(rgb(ink.color));
+                    if ink.bold {
+                        style = style.add_modifier(Modifier::BOLD);
+                    }
+                    f.buffer_mut()
+                        .set_stringn(rect.x, y, &ink.text, rect.width.into(), style);
+                }
+            }
+        }
+        for node in &scene.nodes {
+            let r = node.rect;
+            let Some(y) = map(r.y) else { continue };
+            let height = (0..r.h)
+                .take_while(|dy| map(r.y + dy) == Some(y + *dy as u16))
+                .count() as u16;
+            let rect = Rect::new(view.x + r.x, y, r.w, height);
+            let editor = if node.id == "search" {
+                input.search().map(|e| (None, e))
+            } else {
+                input
+                    .editing()
+                    .filter(|(id, _)| node.id.strip_prefix("field:") == Some(*id))
+                    .map(|(id, e)| (Some(id.to_owned()), e))
+            };
+            if let Some((id, editor)) = editor {
+                edit_line(f, row(rect, 0), editor, t);
+                self.hits.push(Hit {
+                    rect,
+                    target: Target::Caret { id },
+                });
+            } else if node.disabled {
+                continue;
+            } else if node.range.is_some() {
+                // One stable capture target. The release column sets the value.
+                self.hits.push(Hit {
+                    rect,
+                    target: Target::Track(Box::new(node.clone())),
+                });
+            } else if let Some(intent) = &node.intent {
+                if node.actionable() {
+                    self.bind(rect, intent.clone());
+                } else {
+                    self.hits.push(Hit {
+                        rect,
+                        target: Target::Passive(intent.clone()),
+                    });
+                }
+            }
+        }
+        if reading && self.text_max > 0 && scene.scope != "main" {
+            let height = bottom as u16;
+            let controls = Rect::new(view.x, view.bottom() - height, view.width, height);
+            let left = Rect {
+                width: 6,
+                ..controls
+            };
+            let right = tail(controls, 6);
+            for (rect, label, delta) in [(left, "  ↑ ", -1), (right, "  ↓ ", 1)] {
+                paint(f, rect, t.accent, t.surface);
+                soft_key(f, rect, label.trim(), scene.cues(), t);
+                self.hits.push(Hit {
+                    rect,
+                    target: Target::Scroll(delta),
+                });
+            }
+        }
+        if scene.scope != "main" || !self.touch && !s.current_chrome().hints {
+            self.feedback(f, scene.feedback);
+            self.surface = surface;
+            return;
+        }
+        // Even a deliberately narrow, centered page can fit four soft keys.
+        let pad = scene
+            .region("title")
+            .map_or(0, |header| header.rect.x)
+            .min((view.width - 24) / 2);
+        let height = if self.touch { 2 } else { 1 };
+        let line = Rect::new(
+            view.x + pad,
+            view.bottom() - height,
+            view.width - 2 * pad,
+            height,
         );
-        let inspector_width = if s.layout().is_some() { 103 } else { 87 };
-        if main.width >= inspector_width && main.height >= 16 {
-            let right = tail(contents, 31);
-            contents.width -= 33;
-            inspect(f, right, s, input, phase);
-        }
-        self.fields(f, contents, s, input);
-        let status = row(main, main.height - pad_height - 1);
-        if main.height >= 10 {
-            let bar = row(main, main.height - footer);
-            put(f, bar, &"─".repeat(bar.width as usize), t.line);
-        }
-        if let Some(job) = s.progress() {
-            let cancel = tail(status, 8);
-            put(
-                f,
-                Rect {
-                    width: status.width - 9,
-                    ..status
-                },
-                &format!("{}  {}%", job.name, job.percent),
-                t.positive,
-            );
-            put(f, cancel, "x 取消", t.warning);
-            self.bind(cancel, Intent::CancelTask);
-        } else {
-            let n = s.notice();
-            let index = s.form().focus_index().map_or(0, |i| i + 1);
-            let count = format!("{index}/{}", s.form().fields().len());
-            let width = count.len() as u16;
-            let msg = Rect {
-                width: status.width.saturating_sub(width + 2),
-                ..status
-            };
-            put(f, msg, &n.text, if n.error { t.error } else { t.positive });
-            put(f, tail(status, width), &count, t.muted);
-        }
-        let hint = if input.editing().is_some() {
-            "Enter 确认   Esc 取消   Ctrl+A 全选   Ctrl+Z 撤销"
-        } else if self.touch_hints && main.width < 30 {
-            "点按下方按钮操作"
-        } else if self.touch_hints {
-            "点按选项，或用下方按钮操作"
-        } else if self.embedded && main.width < 56 {
-            "↑↓ 选择  ←→ 调整  / 命令"
-        } else if self.embedded {
-            "↑↓ 选择   ←→ 调整   Enter 编辑   / 命令   Esc 返回表单"
-        } else if main.width < 40 {
-            "/ 命令  ^S 保存  q 退"
-        } else if main.width < 65 {
-            "↑↓ 选择  ←→ 调整  Enter 编辑  / 命令"
-        } else {
-            "↑↓ 选择  ←→ 调整  Enter 编辑  ^S 保存  ^Z 撤销  F6 线性  q 退出"
-        };
-        let pad = Rect {
-            height: pad_height,
-            ..row(main, main.height - pad_height)
-        };
         if self.touch {
-            self.touch_bar(f, pad, s, input);
+            self.touch_bar(f, line, s, input, scene.cues());
         } else {
-            put(f, pad, hint, t.muted);
+            let hints: &[&str] = if reading {
+                &[
+                    "↑↓ 滚动   PgUp / PgDn 翻页   / 命令   q 退出",
+                    "↑↓ 滚动  / 命令  q 退出",
+                ]
+            } else if input.editing().is_some() {
+                &[
+                    "Enter 确认   Esc 取消   Ctrl+A 全选   Ctrl+Z 撤销",
+                    "Enter 确认   Esc 取消",
+                ]
+            } else {
+                &[
+                    "↑↓ 选择  ←→ 调整  Enter 编辑  ^S 保存  ^Z 撤销  F6 线性  q 退出",
+                    "↑↓ 选择  ←→ 调整  Enter 编辑  / 命令",
+                    "/ 命令  ^S 保存  q 退出",
+                ]
+            };
+            let hint = hints
+                .iter()
+                .copied()
+                .find(|s| s.width() <= usize::from(line.width))
+                .unwrap_or("");
+            put(f, line, hint, t.muted);
         }
-        if let Some(dialog) = s.dialog() {
-            self.hits.clear();
-            self.overlay(f, view, t, dialog, input);
-        }
+        self.feedback(f, scene.feedback);
+        self.surface = surface;
     }
 
-    fn touch_bar(&mut self, f: &mut Frame, pad: Rect, s: &Session, input: &Input) {
+    fn touch_bar(
+        &mut self,
+        f: &mut Frame,
+        pad: Rect,
+        s: &Session,
+        input: &Input,
+        cues: cellweft_core::Cues,
+    ) {
         use cellweft_core::Motion;
         let t = s.theme();
+        let capacity = usize::from(pad.width / 6);
         let buttons = if input.editing().is_some() {
-            vec![
-                ("全选", Key::Ctrl('a')),
-                ("←", Key::Move(Motion::Left, false)),
-                ("→", Key::Move(Motion::Right, false)),
-                ("取消", Key::Escape),
-                ("确认", Key::Enter),
-            ]
+            let mut keys = vec![("全选", Key::Ctrl('a'))];
+            if capacity >= 5 {
+                keys.extend([
+                    ("←", Key::Move(Motion::Left, false)),
+                    ("→", Key::Move(Motion::Right, false)),
+                ]);
+            }
+            keys.extend([("取消", Key::Escape), ("确认", Key::Enter)]);
+            keys
         } else {
             let mut keys = vec![("↑", Key::Up), ("↓", Key::Down)];
             if let Some(field) = s.form().current().filter(|f| !f.read_only) {
                 match field.control {
-                    Control::Stepper { .. } => keys.extend([
+                    Control::Stepper { .. } if capacity >= 6 => keys.extend([
                         ("−", Key::Char('-')),
                         ("编辑", Key::Enter),
                         ("+", Key::Char('+')),
                     ]),
                     Control::Switch { .. } => keys.push(("切换", Key::Enter)),
                     Control::Choice { .. } => keys.push(("选择", Key::Enter)),
-                    Control::Text { .. } => keys.push(("编辑", Key::Enter)),
+                    Control::Text { .. } | Control::Stepper { .. } => {
+                        keys.push(("编辑", Key::Enter))
+                    }
                     Control::Button => keys.push(("执行", Key::Enter)),
                 }
             }
-            keys.push(("查找", Key::Char('/')));
-            if pad.width >= 35 {
+            let chrome = s.current_chrome();
+            if s.background_running() && chrome.task_bar {
+                keys.push(("任务", Key::Char('j')));
+            } else if s.can_go_back() && chrome.back {
+                keys.push(("返回", Key::Escape));
+            } else {
+                keys.push((
+                    if chrome.toolbar == cellweft_core::Toolbar::Full {
+                        "查找"
+                    } else {
+                        "命令"
+                    },
+                    Key::Char('/'),
+                ));
+            }
+            if keys.len() < capacity && chrome.toolbar != cellweft_core::Toolbar::Hidden {
                 keys.push(("保存", Key::Ctrl('s')));
             }
             keys
         };
+        debug_assert!(buttons.len() <= capacity);
         let n = buttons.len() as u16;
         for (i, (label, key)) in buttons.into_iter().enumerate() {
-            let x = pad.width * i as u16 / n;
-            let width = pad.width * (i + 1) as u16 / n - x;
+            let edge = |j: usize| (usize::from(pad.width) * j / usize::from(n)) as u16;
+            let x = edge(i);
+            let width = edge(i + 1) - x;
             let rect = Rect {
                 x: pad.x + x,
                 width,
@@ -387,513 +618,40 @@ impl Grid {
             };
             let bg = if i % 2 == 0 { t.surface } else { t.background };
             paint(f, rect, t.accent, bg);
-            let left = width.saturating_sub(label.width() as u16) / 2;
-            strong(f, skip(rect, left), label, t.accent);
+            soft_key(f, rect, label, cues, t);
             self.hits.push(Hit {
                 rect,
                 target: Target::Press(key),
             });
         }
     }
-
-    fn toolbar(&mut self, f: &mut Frame, mut bar: Rect, s: &Session) {
-        let t = s.theme();
-        for (label, intent) in [
-            ("/ 查找", Intent::Palette),
-            ("^S 保存", Intent::Save),
-            ("^R 放弃", Intent::Discard),
-            ("F2 主题", Intent::CycleTheme),
-            ("v 预览", Intent::Panel),
-            ("? 帮助", Intent::Help),
-            ("q 退出", Intent::Quit),
-        ] {
-            if matches!(intent, Intent::Panel) && s.panel_title().is_none() {
-                continue;
+}
+fn emphasize(f: &mut Frame, rect: Rect, color: u32, modifier: Modifier) {
+    let rect = rect.intersection(f.area());
+    for y in rect.y..rect.bottom() {
+        for x in rect.x..rect.right() {
+            let cell = &mut f.buffer_mut()[(x, y)];
+            if cell.bg != rgb(color) {
+                cell.fg = rgb(color);
             }
-            if (self.embedded || self.touch) && matches!(intent, Intent::Quit) {
-                continue;
-            }
-            let label = match intent {
-                Intent::Discard if self.embedded || self.touch => "放弃",
-                Intent::Save if self.embedded || self.touch => "保存",
-                Intent::Palette if self.touch_hints || self.touch => "查找",
-                Intent::CycleTheme if self.touch_hints || self.touch => "主题",
-                Intent::Panel if self.touch_hints || self.touch => "预览",
-                Intent::Help if self.touch_hints || self.touch => "帮助",
-                _ => label,
-            };
-            let width = label.width() as u16 + 2;
-            if bar.width < width {
-                break;
-            }
-            let area = Rect { width, ..bar };
-            paint(f, area, t.accent, t.surface);
-            put(f, skip(area, 1), label, t.accent);
-            self.bind(area, intent);
-            bar = skip(bar, width + 1);
+            cell.modifier |= modifier;
         }
-    }
-
-    fn fields(&mut self, f: &mut Frame, a: Rect, s: &Session, input: &Input) {
-        let t = s.theme();
-        let fields = s.form().fields();
-        let current = s.form().focus_index();
-        if fields.is_empty() {
-            put(f, a, "暂无设置", t.muted);
-            return;
-        }
-        if let Some(layout) = s.layout() {
-            let plan = Plan::new(layout, a.width, a.height, self.touch);
-            let focus = plan.focus(current);
-            let visible = usize::from(a.height);
-            self.offset =
-                scroll(self.offset, focus + plan.stride - 1, plan.height, visible).min(focus);
-            for item in plan.lines {
-                if item.row < self.offset || item.row >= self.offset + visible {
-                    continue;
-                }
-                let y = (item.row - self.offset) as u16;
-                let line = Rect::new(a.x + item.left, a.y + y, item.width, 1);
-                match item.content {
-                    Content::Heading(title) => strong(f, line, &format!("// {title}"), t.accent),
-                    Content::Field(index) => {
-                        let height = (plan.stride as u16).min(a.height - y);
-                        self.field(f, Rect { height, ..line }, s, input, index)
-                    }
-                }
-            }
-            return;
-        }
-        let stride = if (self.touch && a.height >= 6)
-            || (a.height >= 14 && fields.len() <= usize::from(a.height / 2))
-        {
-            2
-        } else {
-            1
-        };
-        let rows = usize::from((a.height / stride).max(1));
-        self.offset = scroll(self.offset, current.unwrap_or(0), fields.len(), rows);
-        for (j, i) in (self.offset..fields.len()).take(rows).enumerate() {
-            let line = row(a, j as u16 * stride);
-            self.field(
-                f,
-                Rect {
-                    height: stride,
-                    ..line
-                },
-                s,
-                input,
-                i,
-            );
-        }
-    }
-
-    fn field(&mut self, f: &mut Frame, a: Rect, s: &Session, input: &Input, i: usize) {
-        let field = &s.form().fields()[i];
-        let t = s.theme();
-        let active = s.form().focus_index() == Some(i);
-        let line = row(a, 0);
-        let accent = if field.disabled {
-            t.muted
-        } else if active {
-            t.background
-        } else {
-            t.foreground
-        };
-        let bg = if active { t.accent } else { t.surface };
-        paint(f, line, accent, bg);
-        let marker = if s.errors().contains_key(&field.id) {
-            "!"
-        } else if s.modified(&field.id) {
-            "*"
-        } else {
-            " "
-        };
-        let prefix = format!("{}{marker} ", if active { ">" } else { " " });
-        put(f, line, &prefix, accent);
-        let value_w = (a.width / 2).clamp(11, 34);
-        let label = skip(
-            Rect {
-                width: line.width - value_w,
-                ..line
-            },
-            3,
-        );
-        put(f, label, &field.label, accent);
-        let mut value = tail(line, value_w);
-        let target = Intent::on(&field.id, Action::Focus);
-        self.bind(line, target);
-        if field.disabled || field.read_only {
-            let lock = if field.disabled { "禁用" } else { "只读" };
-            put(
-                f,
-                value,
-                &format!("{lock} {}", field.control.formatted()),
-                accent,
-            );
-        } else if let Some((id, editor)) = input.editing().filter(|(id, _)| *id == field.id) {
-            value.width -= 1;
-            edit_line(f, value, editor, t);
-            self.hits.push(Hit {
-                rect: value,
-                target: Target::Caret {
-                    id: Some(id.into()),
-                },
-            });
-        } else {
-            match &field.control {
-                Control::Stepper {
-                    value: current,
-                    min,
-                    max,
-                    ..
-                } => {
-                    put(f, value, " − ", accent);
-                    self.bind(
-                        Rect { width: 3, ..value },
-                        Intent::on(&field.id, Action::Decrease),
-                    );
-                    put(f, tail(value, 3), " + ", accent);
-                    self.bind(tail(value, 3), Intent::on(&field.id, Action::Increase));
-                    let inner = skip(value, 3);
-                    let text = field.control.formatted();
-                    let inner = Rect {
-                        width: inner.width - 3,
-                        ..inner
-                    };
-                    self.bind(inner, Intent::on(&field.id, Action::Activate));
-                    let room = inner.width.saturating_sub(text.width() as u16 + 1);
-                    if field.presentation == Some(Presentation::Slider) && room >= 5 && max > min {
-                        let span = i64::from(*max) - i64::from(*min);
-                        let mark =
-                            (i64::from(*current) - i64::from(*min)) * i64::from(room - 1) / span;
-                        for x in 0..room {
-                            let cell = Rect {
-                                width: 1,
-                                ..skip(inner, x)
-                            };
-                            let pos = i64::from(x);
-                            let symbol = if pos == mark {
-                                "●"
-                            } else if pos < mark {
-                                "━"
-                            } else {
-                                "─"
-                            };
-                            put(f, cell, symbol, accent);
-                            let n = i64::from(*min)
-                                + (pos * span + i64::from(room - 1) / 2) / i64::from(room - 1);
-                            self.bind(
-                                cell,
-                                Intent::on(&field.id, Action::Set(Value::Number(n as i32))),
-                            );
-                        }
-                        put(f, skip(inner, room + 1), &text, accent);
-                    } else {
-                        let pad = inner.width.saturating_sub(text.width() as u16) / 2;
-                        put(f, skip(inner, pad), &text, accent);
-                    }
-                }
-                Control::Choice {
-                    options,
-                    value: current,
-                } if field.presentation == Some(Presentation::Segments)
-                    && options.iter().map(|o| o.label.width() + 2).sum::<usize>()
-                        <= usize::from(value.width) =>
-                {
-                    self.bind(
-                        line,
-                        Intent::Select {
-                            id: field.id.clone(),
-                        },
-                    );
-                    for opt in options {
-                        let label = if opt.key == *current {
-                            format!("[{}]", opt.label)
-                        } else {
-                            format!(" {} ", opt.label)
-                        };
-                        let width = label.width() as u16;
-                        let part = Rect { width, ..value };
-                        put(f, part, &label, accent);
-                        self.bind(
-                            part,
-                            Intent::on(&field.id, Action::Set(Value::Text(opt.key.clone()))),
-                        );
-                        value = skip(value, width);
-                    }
-                }
-                Control::Choice { .. } => {
-                    put(
-                        f,
-                        value,
-                        &format!("▾ {}", field.control.formatted()),
-                        accent,
-                    );
-                    self.bind(
-                        line,
-                        Intent::Select {
-                            id: field.id.clone(),
-                        },
-                    );
-                }
-                Control::Text { value: content, .. } => {
-                    value.width -= 1;
-                    put(
-                        f,
-                        value,
-                        if content.is_empty() { "…" } else { content },
-                        accent,
-                    );
-                    self.hits.push(Hit {
-                        rect: value,
-                        target: Target::Caret {
-                            id: Some(field.id.clone()),
-                        },
-                    });
-                }
-                Control::Switch { value: checked } => {
-                    put(
-                        f,
-                        value,
-                        if *checked { "[x] 开启" } else { "[ ] 关闭" },
-                        accent,
-                    );
-                    self.bind(line, Intent::on(&field.id, Action::Toggle));
-                }
-                Control::Button => {
-                    put(f, value, "[ 执行 ]", accent);
-                    self.bind(line, Intent::on(&field.id, Action::Activate));
-                }
-            }
-        }
-        if a.height == 2 {
-            let detail = skip(row(a, 1), 3);
-            self.bind(detail, Intent::on(&field.id, Action::Focus));
-            if let Some(error) = s.errors().get(&field.id) {
-                put(f, detail, error, t.error);
-            } else {
-                put(f, detail, &field.help, t.muted);
-            }
-        }
-    }
-
-    fn overlay(&mut self, f: &mut Frame, a: Rect, t: &Theme, d: &Dialog, input: &Input) {
-        let search = d.kind == DialogKind::Palette;
-        let reading = matches!(d.kind, DialogKind::Panel | DialogKind::Help);
-        let size = if reading {
-            16
-        } else {
-            (d.items.len().min(9) as u16 + if search { 6 } else { 8 }).max(8)
-        };
-        let area = center(a, 60, size);
-        f.render_widget(Clear, area);
-        let block = Block::bordered()
-            .border_type(BorderType::Rounded)
-            .style(Style::default().bg(rgb(t.surface)).fg(rgb(t.foreground)))
-            .border_style(Style::default().fg(rgb(t.accent)))
-            .title(format!(" {} ", d.title));
-        let inner = block.inner(area);
-        f.render_widget(block, area);
-        if reading {
-            let body = if d.kind == DialogKind::Help && !self.embedded {
-                format!("{}\nF6 切到线性模式，q 请求退出。按 ↑↓ 滚动本页。", d.body)
-            } else {
-                d.body.clone()
-            };
-            let lines = wrap(&body, usize::from(inner.width));
-            let rows = usize::from(inner.height - 1);
-            self.text_max = lines.len().saturating_sub(rows);
-            self.text_offset = self.text_offset.min(self.text_max);
-            for (i, text) in lines.iter().skip(self.text_offset).take(rows).enumerate() {
-                put(f, row(inner, i as u16), text, t.foreground);
-            }
-            let controls = row(inner, inner.height - 1);
-            put(f, controls, "Esc 返回", t.positive);
-            self.bind(
-                Rect {
-                    width: 9,
-                    ..controls
-                },
-                Intent::Back,
-            );
-            if self.text_max > 0 {
-                for (column, label, delta) in [(10, " ↑ ", -1), (14, " ↓ ", 1)] {
-                    let rect = Rect {
-                        width: 3,
-                        ..skip(controls, column)
-                    };
-                    put(f, rect, label, t.accent);
-                    self.hits.push(Hit {
-                        rect,
-                        target: Target::Scroll(delta),
-                    });
-                }
-                put(
-                    f,
-                    skip(controls, 18),
-                    &format!("{}/{}", self.text_offset + 1, self.text_max + 1),
-                    t.muted,
-                );
-            }
-            return;
-        }
-        let mut start = 0;
-        if search {
-            put(f, row(inner, 0), "/ ", t.accent);
-            let query = skip(row(inner, 0), 2);
-            if let Some(editor) = input.search() {
-                edit_line(f, query, editor, t);
-                self.hits.push(Hit {
-                    rect: query,
-                    target: Target::Caret { id: None },
-                });
-            } else {
-                put(f, query, &d.query, t.foreground)
-            }
-            start = 1;
-        } else if !d.body.is_empty() {
-            let h = inner.height.saturating_sub(3).min(3);
-            f.render_widget(
-                Paragraph::new(d.body.as_str())
-                    .wrap(Wrap { trim: false })
-                    .style(Style::default().fg(rgb(t.muted))),
-                Rect { height: h, ..inner },
-            );
-            start = h;
-        }
-        let n = usize::from(inner.height.saturating_sub(start + 1).max(1));
-        let offset = scroll(0, d.index, d.items.len(), n);
-        if d.items.is_empty() {
-            put(f, row(inner, start), "无匹配项", t.muted)
-        }
-        for (j, item) in d.items.iter().skip(offset).take(n).enumerate() {
-            let selected = offset + j == d.index;
-            let line = row(inner, start + j as u16);
-            let color = if selected { t.background } else { t.foreground };
-            if selected {
-                paint(f, line, color, t.accent);
-            }
-            let hint = if inner.width >= 42 { 16 } else { 0 };
-            let mark = if selected { "> " } else { "  " };
-            put(
-                f,
-                Rect {
-                    width: line.width - hint,
-                    ..line
-                },
-                &format!("{mark}{}", item.label),
-                color,
-            );
-            if hint > 0 {
-                put(
-                    f,
-                    tail(line, hint),
-                    &item.hint,
-                    if selected { color } else { t.muted },
-                );
-            }
-            self.bind(line, Intent::Pick { index: offset + j });
-        }
-        let close = row(inner, inner.height - 1);
-        put(f, close, "Esc 返回    Enter 确认", t.positive);
-        self.bind(Rect { width: 9, ..close }, Intent::Back);
-        self.bind(skip(close, 10), Action::Activate.into());
     }
 }
-
-// Keep leading indentation, empty lines and complete graphemes. The same
-// width model drives the input caret, rendering and scroll limits.
-fn wrap(text: &str, width: usize) -> Vec<&str> {
-    let mut result = Vec::new();
-    for line in text.split('\n') {
-        let (mut start, mut used) = (0, 0);
-        for (i, g) in line.grapheme_indices(true) {
-            if used + g.width() > width && i > start {
-                result.push(&line[start..i]);
-                start = i;
-                used = 0;
-            }
-            used += g.width();
-        }
-        result.push(&line[start..]);
-    }
-    result
-}
-
-fn inspect(f: &mut Frame, a: Rect, s: &Session, input: &Input, phase: usize) {
-    let t = s.theme();
-    paint(f, a, t.foreground, t.surface);
-    let inner = Rect {
-        x: a.x + 2,
-        y: a.y + 1,
-        width: a.width - 4,
-        height: a.height - 1,
+fn soft_key(f: &mut Frame, rect: Rect, label: &str, cues: cellweft_core::Cues, t: &Theme) {
+    let [a, b] = cues.button;
+    let caption = if usize::from(rect.width) >= label.width() + 4 {
+        cues.caption(label, false)
+    } else {
+        format!("{a}{label}{b}")
     };
-    if let Some(Field {
-        label,
-        control,
-        group,
-        help,
-        id,
-        ..
-    }) = s.form().current()
-    {
-        put(
-            f,
-            row(inner, 0),
-            if group.is_empty() { "属性" } else { group },
-            t.positive,
-        );
-        strong(f, row(inner, 1), label, t.accent);
-        let error = s.errors().get(id);
-        let info = error.map_or(help, |e| e);
-        let style = Style::default().fg(rgb(if error.is_some() { t.error } else { t.muted }));
-        let body = Rect {
-            height: inner.height.saturating_sub(3).min(3),
-            ..row(inner, 3)
-        };
-        f.render_widget(
-            Paragraph::new(info.as_str())
-                .wrap(Wrap { trim: false })
-                .style(style),
-            body,
-        );
-        if inner.height > 7 {
-            let label = match control {
-                Control::Stepper { min, max, unit, .. } => format!("范围  {min} – {max} {unit}"),
-                Control::Text { limit, .. } => format!("上限  {limit} 个字符"),
-                Control::Choice { options, .. } => format!("{} 个候选项", options.len()),
-                Control::Switch { .. } => "按空格切换".into(),
-                Control::Button => "按回车执行".into(),
-            };
-            put(f, row(inner, 6), &label, t.foreground);
-        }
-    }
-    if s.preferences().art && inner.height >= 13 && s.dialog().is_none() && !input.in_text() {
-        let art = s.art_frame(phase);
-        let count = art.lines().count().min(5) as u16;
-        for (i, line) in art.lines().take(5).enumerate() {
-            let w = inner.width;
-            let x = (w.saturating_sub(line.width() as u16)) / 2;
-            put(
-                f,
-                skip(row(inner, inner.height - count - 1 + i as u16), x),
-                line,
-                t.accent,
-            );
-        }
-    }
+    let left = rect.width.saturating_sub(caption.width() as u16) / 2;
+    strong(f, skip(rect, left), &caption, cues.action.color(*t));
 }
-
 fn scroll(old: usize, current: usize, len: usize, rows: usize) -> usize {
     old.min(current)
         .max((current + 1).saturating_sub(rows))
         .min(len.saturating_sub(rows))
-}
-fn center(a: Rect, w: u16, h: u16) -> Rect {
-    let (w, h) = (w.min(a.width), h.min(a.height));
-    Rect::new(a.x + (a.width - w) / 2, a.y + (a.height - h) / 2, w, h)
 }
 fn row(a: Rect, i: u16) -> Rect {
     Rect::new(a.x, a.y + i, a.width, 1)

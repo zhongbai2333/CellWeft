@@ -3,6 +3,9 @@ use serde::Serialize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DialogKind {
+    Tasks,
+    Task,
+    Records,
     Palette,
     Discard,
     Quit,
@@ -24,12 +27,16 @@ pub struct Entry {
     pub hint: String,
     #[serde(skip)]
     pub(crate) decision: Decision,
+    /// Persistent value when browsing a choice. Independent of the dialog cursor.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checked: Option<bool>,
 }
 impl Entry {
     pub(crate) fn new(label: impl Into<String>, hint: impl Into<String>, intent: Intent) -> Self {
         Self {
             label: label.into(),
             hint: hint.into(),
+            checked: None,
             decision: Decision::Send(intent),
         }
     }
@@ -42,6 +49,7 @@ impl Entry {
             }
             .into(),
             hint: String::new(),
+            checked: None,
             decision: if quit {
                 Decision::Quit
             } else {
@@ -55,8 +63,14 @@ impl Entry {
 #[derive(Debug, Serialize)]
 pub struct Dialog {
     pub kind: DialogKind,
+    #[serde(skip)]
+    pub(crate) from_tasks: bool,
+    #[serde(skip)]
+    pub(crate) ticket: Option<crate::Ticket>,
     pub title: String,
     pub body: String,
+    #[serde(skip)]
+    pub(crate) paragraphs: Vec<crate::Paragraph>,
     pub query: String,
     pub items: Vec<Entry>,
     pub index: usize,
@@ -72,8 +86,11 @@ impl Dialog {
     ) -> Self {
         Self {
             kind,
+            from_tasks: false,
+            ticket: None,
             title: title.into(),
             body: body.into(),
+            paragraphs: Vec::new(),
             query: String::new(),
             index: 0,
             items: entries.clone(),

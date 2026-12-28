@@ -6,11 +6,13 @@ case "${1:-}" in
   *) echo "Usage: scripts/check.sh [--web|--browser] [chromium webkit firefox]" >&2; exit 2 ;;
 esac
 cargo fmt --all -- --check
-cargo test --locked --workspace
-cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-features
+cargo clippy --locked --workspace --all-features --all-targets -- -D warnings
 cargo clippy --locked -p cellweft --no-default-features --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --no-deps
 cargo build --locked -p cellweft-settings -p cellweft-profile -p cellweft-studio
+cargo build --locked -p cellweft-gallery
+scripts/check-features.sh
 python3 scripts/test-native.py
 python3 scripts/dependencies.py --check
 

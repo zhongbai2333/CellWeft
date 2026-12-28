@@ -1,0 +1,15 @@
+[package]
+name = "cellweft-gallery"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+cellweft.workspace = true
+cellweft-catalog = { workspace = true, features = ["gallery"] }
+
+[dev-dependencies]
+serde_json.workspace = true

@@ -1,4 +1,4 @@
-use cellweft_core::{Art, Errors, Field, Response, Session, Update, Value};
+use cellweft_core::prelude::*;
 
 pub fn settings() -> Session {
     Session::new(
@@ -34,6 +34,13 @@ pub fn settings() -> Session {
         ],
     )
     .unwrap()
+    .with_layout(workspace().navigation(0).main_min(48).preview(36, 45))
+    .responsive(|view, page| {
+        if view.rows >= 33 && !view.touch_mode() {
+            page.style.density = Density::Comfortable;
+            page.style.row_gap = u16::from(view.rows >= 40);
+        }
+    })
     .subtitle("调整字号、缩进和目录，再保存为本地偏好。")
     .panel("样式预览", |values| {
         let (Value::Number(indent), Value::Number(px), Value::Text(font)) =

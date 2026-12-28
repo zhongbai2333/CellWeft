@@ -9,12 +9,15 @@ pub enum Key {
     Ctrl(char),
     Up,
     Down,
+    PageUp,
+    PageDown,
     Tab,
     BackTab,
     Backspace,
     Delete,
     Move(Motion, bool),
     Enter,
+    Confirm,
     Escape,
     F1,
     F2,
@@ -23,13 +26,33 @@ pub enum Key {
 
 #[derive(Default, Debug)]
 pub struct Input {
+    owner: Option<cellweft_core::SessionToken>,
     edit: Option<(String, Editor)>,
     search: Option<Editor>,
 }
 
 impl Input {
+    pub(crate) fn belongs_to(&self, s: &Session) -> bool {
+        self.owner.as_ref().is_none_or(|key| key == s.view_token())
+    }
+    pub(crate) fn bind(&mut self, s: &Session) -> Result<(), Reject> {
+        if self.owner.as_ref() != Some(s.view_token()) {
+            let stale = self.in_text();
+            *self = Self {
+                owner: Some(s.view_token().clone()),
+                ..Self::default()
+            };
+            if stale {
+                return Err(Reject::Stale);
+            }
+        }
+        Ok(())
+    }
     pub fn editing(&self) -> Option<(&str, &Editor)> {
         self.edit.as_ref().map(|(id, e)| (id.as_str(), e))
+    }
+    pub(crate) fn multiline_mut(&mut self) -> Option<&mut Editor> {
+        self.edit.as_mut().map(|(_, e)| e).filter(|e| e.multiline())
     }
     pub fn search(&self) -> Option<&Editor> {
         self.search.as_ref()
@@ -46,6 +69,10 @@ impl Input {
             .filter(|s| !s.is_empty())
     }
     pub fn commit(&mut self, session: &mut Session) -> Result<(), Reject> {
+        self.finish_edit(session, false).map(|_| ())
+    }
+    fn finish_edit(&mut self, session: &mut Session, submit: bool) -> Result<Signal, Reject> {
+        self.bind(session)?;
         if let Some((id, editor)) = &self.edit {
             let field = session.form().get(id).ok_or(Reject::Missing)?;
             let value = match &field.control {
@@ -54,10 +81,15 @@ impl Input {
                 }
                 _ => Value::Text(editor.text().to_owned()),
             };
-            session.send(Intent::on(id, Action::Set(value)))?;
+            let signal = if submit {
+                session.submit(id, value)?
+            } else {
+                session.send(Intent::on(id, Action::Set(value)))?
+            };
             self.edit = None;
+            return Ok(signal);
         }
-        Ok(())
+        Ok(Signal::None)
     }
 
     /// A direct adapter action first commits pending edits. Escape in the
@@ -68,7 +100,11 @@ impl Input {
         if matches!(result, Ok(Signal::BeginEdit)) {
             let f = s.form().current().ok_or(Reject::NoFocus)?;
             let editor = match &f.control {
-                Control::Text { value, limit } => Editor::new(value, *limit)?,
+                Control::Text {
+                    value,
+                    limit,
+                    multiline,
+                } => Editor::with_lines(value, *limit, *multiline)?,
                 Control::Stepper { value, .. } => {
                     let mut number = Editor::new(&value.to_string(), 12)?;
                     number.select_all();
@@ -99,6 +135,7 @@ impl Input {
     }
 
     pub fn key(&mut self, s: &mut Session, key: Key) -> Result<Signal, Reject> {
+        self.bind(s)?;
         use Key::*;
         if self.edit.is_some() {
             match key {
@@ -107,10 +144,11 @@ impl Input {
                     s.notify("已取消本次输入", false);
                     return Ok(Signal::None);
                 }
-                Enter => {
-                    self.commit(s)?;
+                Enter if self.edit.as_ref().unwrap().1.multiline() => {
+                    self.edit.as_mut().unwrap().1.insert("\n")?;
                     return Ok(Signal::None);
                 }
+                Ctrl('d') | Enter | Confirm => return self.finish_edit(s, true),
                 Tab | BackTab | Up | Down | Ctrl('s') => self.commit(s)?,
                 _ => {
                     Self::edit_key(&mut self.edit.as_mut().unwrap().1, key)?;
@@ -141,12 +179,15 @@ impl Input {
             return self.issue(s, intent);
         }
         let intent = match key {
+            Escape if s.can_go_back() => Intent::Back,
             Char('q') | Ctrl('c') | Escape => Intent::Quit,
+            Char('j') if s.has_task_center() => Intent::Tasks,
+            Char(']') if s.can_go_forward() => Intent::Forward,
             Ctrl('s') => Intent::Save,
             Ctrl('r') => Intent::Discard,
             Ctrl('z') => Intent::Undo,
             Ctrl('y') => Intent::Redo,
-            Char('/') | Ctrl('p') => Intent::Palette,
+            Char('/') | Ctrl('p') | Ctrl('k') => Intent::Palette,
             Char('?') | F1 => Intent::Help,
             Char('v') if s.panel_title().is_some() => Intent::Panel,
             F2 => Intent::CycleTheme,
@@ -173,6 +214,9 @@ impl Input {
         use Key::*;
         match key {
             Char(c) if !c.is_control() => e.insert(&c.to_string())?,
+            Paste(text) if e.multiline() => {
+                e.insert(&text.replace("\r\n", "\n").replace('\r', "\n"))?
+            }
             Paste(text) => e.insert(&text)?,
             Move(m, extend) => e.move_cursor(m, extend),
             Ctrl('a') => e.select_all(),

@@ -11,7 +11,7 @@ async function serve() {
     const pathname = new URL(request.url, 'http://127.0.0.1/').pathname;
     const rel = pathname.endsWith('/') ? pathname + 'index.html' : pathname;
     const mime = types[path.extname(rel)];
-    if (!mime || !/^\/((profile|studio)\/)?[\w.-]+$/.test(rel)) {
+    if (!mime || !/^\/((profile|studio|gallery|monitor|adjust|flow)\/)?[\w.-]+$/.test(rel)) {
       response.writeHead(404).end();
       return;
     }
@@ -56,17 +56,30 @@ async function pageFor(browser, url, options = {}) {
     await context.close();
     assert.deepEqual(errors, []);
   };
-  const focus = () => page.evaluate(() => document.activeElement.id || document.activeElement.dataset.op);
+  const focus = () => page.evaluate(() => document.activeElement.dataset.op || document.activeElement.id);
   const state = () => page.evaluate(async () => JSON.parse((await import('./cellweft.js')).cw_state(0)));
   const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem('cellweft.' + document.body.dataset.ready + '.v1')));
   const op = name => page.locator('[data-op="' + name + '"]' + ":visible");
-  const field = name => page.locator('#field-' + name);
+  const field = name => op('field:' + name);
+  const scope = name => page.locator('#terminal[data-scope="'+name+'"]').waitFor();
+  const edit = async (name, value, commit = true) => {
+    await field(name).click();
+    await scope('edit');
+    await op('edit').fill(value);
+    if (commit) await op('commit').click();
+  };
+  const value = async id => (await state()).form.nodes.find(n=>n.id===id).control.value;
+  const command = async text => {
+    await op('find').click();
+    await op('search').fill(text);
+    await op('pick:0').click();
+  };
   const key = key => page.keyboard.press(key);
   const notify = message => page.waitForFunction(
     message => ['notice', 'error'].some(id => document.getElementById(id).textContent.includes(message)),
     message,
   );
-  return {page, context, open, end, focus, state, saved, op, field, key, notify};
+  return {page, context, open, end, focus, state, saved, op, field, key, notify, scope, edit, value, command};
 }
 
 async function atWidth(page, width, height = 550) {
@@ -81,7 +94,7 @@ async function targets(page, scope = 'body') {
     [...root.querySelectorAll('button, a, input, select')].flatMap(node => {
       const r = node.getBoundingClientRect();
       if (!r.width || !r.height || node.disabled) return [];
-      if (r.width >= 43.9 && r.height >= 43.9) return [];
+      if (r.width >= 47.9 && r.height >= 47.9) return [];
       return [[node.id || node.textContent, r.width, r.height]];
     })
   );

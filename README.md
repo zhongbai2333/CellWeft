@@ -1,54 +1,53 @@
 # CellWeft
 
-用一份 Rust 页面定义驱动终端、浏览器、桌面和手机。字段、布局、校验、撤销、任务和主题写一次。桌面用 egui，Android 用 Kotlin 与 Jetpack Compose，iOS 用 SwiftUI。三个 GUI 均在本机进程中运行，无需 WebView 或 Chromium。
+[English](README.en.md) · [上手指南](docs/GUIDE.md) · [示例与截图](docs/EXAMPLES.md) · [平台支持](docs/PLATFORMS.md) · [Apache-2.0](LICENSE)
 
-**本地开发试用版** · Rust 1.90+ · 三个离线示例 · 无需业务服务器
+**用 Rust 写一份 TUI，让它在终端、浏览器、桌面和手机上都能操作。** CellWeft 用字符格描述文字、边框、控件和点击区域。页面会随可用空间重排，键盘、触摸和读屏共享一份状态。
 
-[写第一个应用](docs/GUIDE.md) · [构建各平台与体积实测](docs/PLATFORMS.md) · [架构](docs/ARCHITECTURE.md) · [验证记录](docs/VERIFICATION.md) · [无障碍](docs/ACCESSIBILITY.md) · [路线图](docs/ROADMAP.md)
-
-![排版工作台在 egui 中的双栏布局](docs/images/studio-egui.png)
+![排版工作台在 egui 中的分组导航、双栏编辑与实时样张](docs/images/m10-studio-egui.png)
 
 | Android · Compose | iOS · SwiftUI | 手机浏览器 |
 |:---:|:---:|:---:|
-| ![Android 模拟器](docs/images/studio-android.png) | ![iPhone 模拟器](docs/images/studio-ios.png) | ![浏览器触摸表单](docs/images/studio-touch.png) |
+| ![Android 模拟器](docs/images/m10-studio-android.png) | ![iPhone 模拟器](docs/images/m10-studio-iphone.png) | ![手机网页的字符界面](docs/images/m10-studio-touch.png) |
 
-[浏览器宽屏布局](docs/images/studio-web.png) · [同一页的字符视图](docs/images/studio-grid.png) · [手机字符视图与触控栏](docs/images/mobile-tui.png)
-
-[iPad 竖屏双栏](docs/images/studio-ipad.png) · [Linux 虚拟机](docs/images/studio-linux.png) · [Windows 程序在 Wine 中运行](docs/images/studio-wine.png)
+[终端实测](docs/TERMINAL.md) · [宽屏浏览器](docs/images/m10-studio-web.png) · [Android 大字号](docs/images/m10-studio-android-large.png) · [iPad](docs/images/m10-studio-ipad.png) · [可交互的字符画](docs/images/gallery.gif)
 
 ## 先试一分钟
 
-在仓库根目录选择一条命令。加 `--memory` 只保存到当前会话。
+使用近期稳定版 Rust，工作区声明的最低版本为 1.90。源码预览版的 API 仍在迭代，尚未发布至 crates.io。
 
 ```sh
-cargo run --locked --manifest-path native/Cargo.toml -p cellweft-egui --example studio -- --memory
+git clone https://github.com/zhongbai2333/CellWeft.git
+cd CellWeft
 cargo run --locked -p cellweft-studio -- --memory
-cargo run --locked -p cellweft-studio -- --accessible --memory
 ```
 
-把正文字号调到 30 px 试着保存。标题为 26 px 时，页面会提示需要增大标题。将标题改到 36 px，查看预览，再保存。缩窄窗口或转动手机时，正文和标题会在左右并排与上下排列之间切换。字段 ID、编辑历史和已提交的值保持不变。
+按 ↑ ↓ 移动，← → 调整，回车编辑，`v` 预览，Ctrl+S 保存，`q` 退出。按 F6 可以带着当前草稿切到只追加文本的线性模式。`--memory` 让本次试用只在内存中保留数据。
 
-- **桌面**　点击数字可精确输入。Ctrl/⌘+K 查找，Ctrl/⌘+S 保存，Ctrl/⌘+Z 撤销，F1 帮助，F2 换主题。启动参数 `--app settings` 或 `--app profile` 可切换示例。在 macOS 可用 `./scripts/package-macos.sh` 生成双击打开的应用。
-- **Android**　准备 JDK、SDK 与 NDK 后执行 `./scripts/build-android.sh :app:assemblePreview`。本地签名的预览包位于 `native/android/app/build/outputs/apk/preview/app-preview.apk`。
-- **iOS**　在安装 Xcode 的 Mac 上运行 `./scripts/build-ios.sh`，打开 [CellWeftDemo.xcodeproj](native/ios/CellWeftDemo.xcodeproj)，选择模拟器运行。真机需要自行配置签名。具体工具链见[平台说明](docs/PLATFORMS.md)。
-- **终端**　↑ ↓ 或 Tab 导航，← → 调整，回车操作，`/` 查找，`v` 预览，Ctrl+S 保存，`q` 退出。F6 携带当前值转入线性模式。需要至少 24 列、6 行。触屏终端可加 `--touch`，要求终端模拟器转发指针报告。
-- **线性模式**　`--accessible` 与 `--linear` 等效。标准输入或输出被重定向时自动启用。输入 `?` 查看帮助，空行重读，`list` 列出项目，`go indent` 定位，`set 3` 修改，`view` 预览，`back` 返回，`save` 保存，`q` 退出。输出只追加文字。
-- **浏览器**　默认使用语义表单。点“字符视图”切到与终端相同的字符绘制，Esc 返回。两个视图共用当前会话和编辑草稿。手机支持触控按钮、软键盘和双指缩放。
+| 想看什么 | 在仓库根目录运行 |
+|---|---|
+| 从一开始就使用线性模式 | `cargo run --locked -p cellweft-studio -- --accessible --memory` |
+| 字符画、表格和动画 | `cargo run --locked -p cellweft-gallery -- --memory` |
+| 逐步导航、后台任务和取消 | `cargo run --locked -p cellweft-gallery --example flow -- --memory` |
+| egui 桌面窗口 | `cargo run --locked --manifest-path native/Cargo.toml -p cellweft-egui --example studio -- --memory` |
 
 ## 写自己的页面
 
 ```sh
 python3 scripts/new-app.py ../MyReader --id reader
 cd ../MyReader
+./cw check-layout --outline
+./cw render 160x40
+./cw scene 40x32 --touch
 ./cw desktop
 ```
 
-编辑新项目的 `src/lib.rs`。一个可重复使用的分组就是一个返回 `Block` 的函数。
+`check-layout --outline` 按文档顺序列出标题、读数、首个正文操作和焦点。`check-layout` 会列出从窄屏到超宽屏的布局，检查控件越界、重叠和触摸尺寸。`render` 输出无颜色的终端首帧，`scene` 输出当前视口的样式、分栏、热区与语义 JSON。编辑新项目的 `src/lib.rs`。一个可重复使用的分组就是一个返回 `Block` 的函数。
 
 ```rust
 use cellweft_core::prelude::*;
 
-fn paragraph() -> Block {
+fn body() -> Block {
     section("正文", [
         Field::slider("size", "正文字号", 18, 12, 32, "px"),
         Field::stepper("indent", "首行缩进", 2, 0, 4, "em"),
@@ -56,16 +55,30 @@ fn paragraph() -> Block {
 }
 
 pub fn page() -> Session {
-    Session::page("reader", "排版", columns([
-        paragraph(),
+    Composition::workbench(columns([
+        body(),
         section("标题", [Field::switch("bold", "加粗", true)]),
-    ])).expect("valid page").brand("书房")
+    ]))
+        .build("reader", "排版").expect("valid page")
+        .brand("书房")
+        .style(Style::default().gap(3, 1).switches(SwitchStyle::Track))
+        .panel("样式预览", |v| {
+            let Value::Number(size) = v["size"] else { unreachable!() };
+            let Value::Number(indent) = v["indent"] else { unreachable!() };
+            let title = if v["bold"] == Value::Flag(true) { "粗体" } else { "常规" };
+            format!("正文 {size} px · 标题 {title}\n\n{}灯塔亮了。", "　".repeat(indent as usize))
+        })
 }
 ```
 
 替换页面时保留文件末尾的移动端工厂。`./cw terminal`、`./cw web`、`./cw desktop`、`./cw android`、`./cw ios` 使用同一页面。`./cw package` 将当前平台的桌面应用放到项目的 `dist`。生成的工程通过相对路径依赖这个仓库。详见[接入教程](docs/GUIDE.md)。
 
-三个示例的业务代码都在 [examples/catalog](examples/catalog/src)。[排版工作台](examples/catalog/src/studio.rs)演示响应式分栏、跨字段校验和版式检查。[阅读样式](examples/catalog/src/settings.rs)演示原有扁平表单。[个人资料](examples/catalog/src/profile.rs)用 `guest` 触发检查失败，改为 `meadow_2` 可重试。预览为纯文本示意，未实现 EPUB 导出，未接入下载器。
+## 同一份页面怎样适应不同设备
+
+- **终端和线性模式** 用 Ratatui 绘制，线性模式逐行接收命令并在末尾追加输出。实际字形及终端鼠标事件由模拟器决定。参见[终端](docs/TERMINAL.md)和[无障碍](docs/ACCESSIBILITY.md)。
+- **浏览器** 使用 Wasm、分块绘制和可访问的 DOM 控件。支持缩放、触摸、键盘和输入法，静态部署无需业务服务器。
+- **桌面和手机** egui、Kotlin Compose 和 SwiftUI 承载相同的字符布局，无需 WebView。编译手机应用需要对应的 SDK。见[构建与体积实测](docs/PLATFORMS.md)。
+- **排版** 宽屏可以并排放置分组、编辑区和预览。窄屏会收起次要区域，保留焦点、编辑值和返回位置。图形宿主会[校准中英文和数字的视觉中心](docs/LAYOUT.md#中英文和数字混排)，无需附带中文字库。
 
 ## 从源码构建 Web
 
@@ -78,22 +91,25 @@ cargo install wasm-bindgen-cli --version 0.2.131 --locked
 python3 scripts/preview.py --studio
 ```
 
-`target/site` 可作为静态目录部署，网页运行无需 Node.js。预览仅监听本机，Ctrl+C 停止。可以加 `--grid`、`--profile`、`--no-open` 或 `--port 0`。默认端口下可打开[排版工作台](http://127.0.0.1:8080/studio/)、[字符视图](http://127.0.0.1:8080/studio/?view=grid)、[阅读样式](http://127.0.0.1:8080/)与[个人资料](http://127.0.0.1:8080/profile/)。
+`target/site` 可作为静态目录部署，网页运行无需 Node.js。预览仅监听本机，Ctrl+C 停止。可加 `--gallery`、`--monitor`、`--adjust`、`--flow`、`--profile`、`--no-open` 或 `--port 0`。默认端口下可打开[潮汐观测站](http://127.0.0.1:8080/gallery/)、[排版工作台](http://127.0.0.1:8080/studio/)、[阅读样式](http://127.0.0.1:8080/)和[个人资料](http://127.0.0.1:8080/profile/)。旧 `--grid` 参数和 `?view=grid` 链接仍可使用。
 
-macOS 和 Linux 构建完 Web 后，还可以运行 `cargo build --locked --release --workspace` 和 `python3 scripts/package-demo.py`。`dist/` 下会生成终端和 Web 试用目录，含三个程序和八个启动脚本。macOS 可双击 `.command` 文件。
+[完整的打包步骤](docs/EXAMPLES.md#打包终端和-web-示例) · [已有 Rust 项目接入](docs/GUIDE.md#在现有项目里接入终端与-web)
+
+## 从哪里继续
+
+| 目标 | 入口 |
+|---|---|
+| 定义页面和视觉层级 | [布局与样式](docs/LAYOUT.md) · [构图预设](docs/COMPOSITION.md) · [控件辨识](docs/INTERACTION.md) |
+| 编写新的交互 | [控件、字符画与动画](docs/COMPONENTS.md) · [导航、恢复与任务](docs/NAVIGATION.md) |
+| 试用一套多页流程 | [离线书目样板](integration/downloader/README.md) · [迁移清单](integration/downloader/MIGRATION.md) |
+| 参与开发 | [贡献说明](CONTRIBUTING.md) · [架构](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [验证记录](docs/VERIFICATION.md) |
 
 ## 数据与验证
 
 终端和 egui 默认共用 `XDG_CONFIG_HOME`、`APPDATA` 或 `~/.config` 下的 `cellweft/<应用ID>.json`，支持 `--state PATH`。浏览器使用当前来源的 localStorage。手机各自写入应用私有目录。各设备之间不自动同步。存储为本地明文，勿使用真实凭证。遇到损坏或外部修改时保留原内容。
 
-```sh
-./scripts/check.sh
-./scripts/check.sh --browser chromium webkit
-./scripts/check-gui.sh
-./scripts/check-gui.sh android
-./scripts/check-gui.sh ios
-```
+自动测试覆盖键盘、触摸、布局和可访问性树。真实手机输入法、读屏语音、终端字体及部分平台的交互仍需人工验收。验证范围见[记录](docs/VERIFICATION.md)。
 
-终端和 Web 的构建不依赖图形工作区。移动验证需要平台 SDK。详情见[复现步骤](docs/VERIFICATION.md)。真实读屏和手机输入法仍需人工验收。
+## 许可证
 
-项目名和 API 尚未冻结，各包使用 `publish = false`。许可证及对外发布由项目所有者决定。[基础依赖清单](docs/DEPENDENCIES.md) · [GUI 依赖清单](docs/GUI-DEPENDENCIES.md)
+CellWeft 自有代码采用 [Apache-2.0](LICENSE)。准备分发应用时，见 [NOTICE](NOTICE) 和[上游依赖、字体与分发清单](docs/LICENSING.md)。

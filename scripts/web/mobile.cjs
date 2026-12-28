@@ -1,154 +1,156 @@
 const assert = require('node:assert/strict');
-const {pageFor, atWidth, audit, targets} = require('./harness.cjs');
+const {audit,atWidth,pageFor,targets}=require('./harness.cjs');
 
-async function touch(browser, url, engine) {
-  const {page, open, end, focus, state, saved, op, field} = await pageFor(browser, url, {
-    isMobile: engine !== 'firefox', hasTouch: true,
-    viewport: {width: 390, height: 844}, deviceScaleFactor: 2,
-  });
+async function touch(browser,url) {
+  const {page,open,end,value,op,field,scope,saved}=await pageFor(browser,url,{hasTouch:true,viewport:{width:390,height:844}});
   await open();
-  const view = page.locator('#view');
-  const widths = [[320, 568], [360, 800], [375, 667], [390, 844], [430,932],
-    [768,1024], [820,1180], [1024,768], [844,390], [667,375], [390,844]];
-  for (const [w, h] of widths) {
-    await atWidth(page, w, h);
+  assert.equal(await page.locator('#terminal').getAttribute('data-touch'),'true');
+  for (const w of [280,320,360,390,412,550,844,1024,1440]) {
+    await atWidth(page,w);
     await targets(page);
-    const wraps = await page.locator('.stepper .unit').evaluateAll(units => units
-      .filter(unit => unit.getBoundingClientRect().height > parseFloat(getComputedStyle(unit).lineHeight) + 1)
-      .map(unit => unit.textContent));
-    assert.deepEqual(wraps, [], 'wrapped unit at ' + w + ' × ' + h);
   }
-  // The full row can be tapped, without a double toggle from native label activation.
-  await page.locator('[data-field=bold] .help').tap();
-  assert.equal(await field('bold').isChecked(), false);
-  await page.locator('label[for=field-bold]').tap();
-  assert.equal(await field('bold').isChecked(), true);
-  await op('panel').tap();
-  assert.match(await page.textContent('#dialog-body'), /　　海风/);
-  await targets(page, '#modal');
-  await op('back').tap();
-  await view.tap();
-  await page.waitForSelector('#cells pre');
-  const pad = page.locator('#touch-pad');
-  const tap = k => pad.locator('[data-key=' + k + ']').tap();
+  await atWidth(page,390,844);
+  const plus = op('inc:indent');
+  const box=await plus.boundingBox();
+  assert(box.width>=48 && box.height>=48);
+  await page.touchscreen.tap(box.x+3, box.y+box.height-3);
+  assert.equal(await value('indent'),3);
+  // Simulate a pointer that leaves and returns. A subsequent synthetic click
+  // must not change the value, including after a pointer cancellation.
+  for (const type of ['pointermove','pointercancel']) {
+    const start={isPrimary:true,pointerType:'touch',pointerId:5,clientX:70,clientY:170};
+    await plus.dispatchEvent('pointerdown',start);
+    await plus.dispatchEvent(type,{...start,clientY:118});
+    await plus.dispatchEvent('pointerup',start);
+    await plus.dispatchEvent('click',{detail:1});
+    assert.equal(await value('indent'),3);
+  }
+  await field('bold').tap();
+  assert.equal(await value('bold'),false);
+  await field('font').tap();
+  await scope('choose');
   await targets(page);
-  assert.equal((await state()).form.focus, 'bold');
-  await tap('ArrowUp');
-  await tap('Enter');
-  assert.equal(await page.getAttribute('#edit-text', 'inputmode'), 'numeric');
-  await page.fill('#edit-text', '999');
-  await page.locator('#edit-ok').tap();
-  assert.match(await page.textContent('#edit-error'), /整数/);
-  assert.equal(await page.getAttribute('#edit-text', 'aria-invalid'), 'true');
-  await page.fill('#edit-text', '3');
-  assert.equal(await page.getAttribute('#edit-text', 'aria-invalid'), null);
-  await page.locator('#edit-back').tap();
-  assert.equal((await state()).form.nodes[0].control.value, 2);
-  await tap('ArrowRight');
-  assert.equal((await state()).form.nodes[0].control.value, 3);
-  if (engine === 'chromium') {
-    const cdp = await page.context().newCDPSession(page);
-    const rect = await page.locator('#cells').boundingBox();
-    const x = rect.x + rect.width / 2;
-    const y = rect.y + rect.height / 2;
-    const touch = (type, y) => cdp.send('Input.dispatchTouchEvent', {
-      type, touchPoints: type === 'touchEnd' ? [] : [{x, y}],
-    });
-    await touch('touchStart', y);
-    await touch('touchMove', y - 35);
-    await touch('touchMove', y - 78);
-    await touch('touchEnd');
-    await cdp.detach();
-    await page.waitForFunction(() => document.querySelector('#touch-pad [data-key=Enter]').textContent === '切换');
-  } else {
-    await tap('ArrowDown');
-  }
-  assert.equal((await state()).form.focus, 'bold');
-  assert.equal((await state()).form.nodes[1].control.value, true);
-  await tap('Enter');
-  assert.equal((await state()).form.nodes[1].control.value, false);
-  await op('palette').tap();
-  await page.locator('#query').fill('方案名称');
-  await page.locator('#entries button').first().tap();
-  await tap('Enter');
-  await page.locator('#edit-text').fill('指尖');
-  await atWidth(page, 390, 360);
-  assert.equal(await focus(), 'edit-text');
-  await page.locator('#edit-ok').tap();
-  await atWidth(page, 844, 390);
-  await atWidth(page, 390, 844);
-  await op('panel').tap();
-  assert.match(await page.textContent('#dialog-body'), /　　　海风/);
-  await op('back').tap();
+  await op('pick:2').tap();
+  assert.equal(await value('font'),'kai');
+  await field('name').tap();
+  await op('edit').fill('平板的书房');
+  await targets(page);
+  await op('commit').tap();
   await op('save').tap();
-  assert.equal((await saved()).fields.name, '指尖');
-  for (const [w, h] of widths) {
-    await atWidth(page, w, h);
-    assert.equal(await pad.isVisible(), true);
-    await targets(page);
-  }
-  await audit(page, 'mobile character surface');
-  await view.tap();
-  assert.equal(await field('name').inputValue(), '指尖');
+  assert.equal((await saved()).fields.name,'平板的书房');
+  await op('find').tap();
+  await targets(page);
+  await audit(page,'touch palette');
+  await op('back').tap();
+  await audit(page,'touch TUI');
   await end();
 }
 
-async function staleJob(browser, url) {
-  const {page, open, end, state, op, field, notify} = await pageFor(browser, url);
+async function staleJob(browser,url) {
+  const {page,open,end,op,field,state,notify}=await pageFor(browser,url);
   await open();
   await field('proof').click();
-  const {ticket} = (await state()).task;
-  await field('size').fill('21');
-  assert.equal((await state()).task, null);
-  await notify('旧任务已取消');
-  await op('retry').click();
-  assert((await state()).task.ticket > ticket);
-  await page.evaluate(async ticket => (await import('./cellweft.js')).cw_step(ticket), ticket);
-  await notify('检查完成');
-  assert.equal((await state()).task, null);
+  const old=(await state()).task.ticket;
+  await op('stop').click();
+  await field('proof').click();
+  const fresh=(await state()).task.ticket;
+  assert.notEqual(fresh,old);
+  await page.evaluate(async ticket=>(await import('./cellweft.js')).cw_step(ticket),old);
+  assert.equal((await state()).task.ticket,fresh);
+  await notify('检查');
+  await op('stop').waitFor({state:'detached'});
+  assert.equal((await state()).task,null);
   await end();
 }
 
-async function draft(browser, url, engine) {
-  const {page, open, end, focus, state, saved, op, field} = await pageFor(browser, url, {
-    isMobile: engine !== 'firefox', hasTouch: true, viewport: {width: 375, height: 667},
-  });
-  await open('/?from=test&view=grid#settings');
-  const view = page.locator('#view');
-  await page.waitForSelector('#cells pre');
-  assert.equal(await focus(), 'grid');
-  await view.tap();
-  assert.equal(page.url(), url + '/?from=test#settings');
-  assert.equal(await focus(), 'field-indent');
-  await field('size').fill('');
-  assert.equal(await page.locator('#dirty').textContent(), '● 未保存');
-  await view.tap();
-  assert.equal(await focus(), 'field-size');
-  assert.equal(await field('size').inputValue(), '');
-  assert.equal(await page.locator('#terminal').isVisible(), false);
+async function draft(browser,url) {
+  const {page,open,end,key,op,edit,focus,value}=await pageFor(browser,url,{hasTouch:true,viewport:{width:360,height:740}});
+  await open('/studio/');
+  await edit('name','归潮 🌊',false);
+  const editor=await op('edit').elementHandle();
+  await op('edit').evaluate(el=>el.setSelectionRange(1,2));
+  for (const width of [820,320,1024,390]) {
+    await atWidth(page,width,410);
+    assert(await editor.evaluate(n=>n===document.activeElement && n.selectionStart===1 && n.selectionEnd===2));
+    await targets(page);
+  }
+  await key('Escape');
+  assert.equal(await value('name'),'海边来信');
+  assert.equal(await focus(),'field:name');
+  await end();
+}
+
+async function keyboardViewport(browser,url) {
+  const {page,open,end,op,scope,focus}=await pageFor(browser,url,{hasTouch:true,viewport:{width:320,height:390}});
+  await open('/studio/');
+  const bar = page.locator('#dock');
+  await bar.waitFor({state:'visible'});
+  const footer = await bar.boundingBox();
+  assert(footer.y + footer.height <= 390.5);
+  await op('find').tap();
+  await scope('palette');
+  const search = op('search');
+  const input = await search.elementHandle();
+  await search.fill('i');
+  await atWidth(page,320,185);
   await targets(page);
-  await field('name').fill('海'.repeat(33));
-  await op('save').tap();
-  assert.equal(await saved(), null);
-  assert.equal(await focus(), 'field-size');
-  await page.locator('[data-field=size] .restore').tap();
-  assert.equal(await field('size').inputValue(), '18');
-  assert.equal(await page.locator('#dirty').textContent(), '● 未保存');
-  await op('save').tap();
-  assert.equal(await focus(), 'field-name');
-  await field('name').fill('晚风');
-  assert.equal(await page.locator('#dirty').textContent(), '✓ 无未保存修改');
-  assert.equal(await page.locator('#error').textContent(), '');
-  await view.tap();
-  await page.waitForSelector('#cells pre');
-  assert.equal(page.url(), url + '/?from=test&view=grid#settings');
-  assert.equal((await state()).form.focus, 'name');
-  await op('save').tap();
-  assert.equal((await saved()).fields.name, '晚风');
-  await page.reload();
-  await page.waitForSelector('#cells pre');
-  assert.equal(await focus(), 'grid');
+  assert(await input.evaluate(el => el === document.activeElement && el.value === 'i'));
+  const back = await op('back').boundingBox();
+  const box = await search.boundingBox();
+  assert.equal(back.y, box.y);
+  assert(back.x >= box.x + box.width && back.y + back.height <= 185);
+  await op('back').tap();
+  await scope('main');
+  assert.equal(await focus(),'find');
   await end();
 }
 
-module.exports = {touch, staleJob, draft};
+async function adaptiveInput(browser,url) {
+  const {page,open,end,op,key,focus,value}=await pageFor(browser,url,{hasTouch:true,viewport:{width:825,height:760}});
+  await open('/studio/');
+  const slider=op('range:size');
+  await slider.waitFor();
+  const start={isPrimary:true,pointerType:'touch',pointerId:6,clientX:180,clientY:180};
+  for (const cancel of ['vertical','pointercancel','reflow']) {
+    await slider.dispatchEvent('pointerdown',start);
+    await slider.evaluate(el=>{
+      el.value='22';
+      el.dispatchEvent(new Event('input',{bubbles:true}));
+    });
+    if (cancel==='reflow') await atWidth(page,830,750);
+    else if (cancel==='vertical') await slider.dispatchEvent('pointermove',{...start,clientY:250});
+    else await slider.dispatchEvent('pointercancel',start);
+    // Some engines finish a cancelled range interaction with a change event.
+    await slider.dispatchEvent('change');
+    assert.equal(await value('size'),18,cancel);
+    assert.equal(await slider.inputValue(),'18');
+    assert.equal(await slider.getAttribute('aria-valuetext'),'18 px');
+    assert.equal(await slider.evaluate(el=>el.style.background),'');
+  }
+  const track=await slider.boundingBox();
+  const mid=track.y+track.height/2;
+  await page.mouse.move(track.x+track.width*0.3,mid);
+  await page.mouse.down();
+  await page.mouse.move(track.x+track.width*0.9,mid,{steps:8});
+  await page.mouse.up();
+  assert((await value('size'))>21);
+  await key('Control+z');
+  assert.equal(await value('size'),18);
+  await page.touchscreen.tap(track.x+track.width*0.8,mid);
+  await page.waitForFunction(()=>Number(document.querySelector('[data-op="range:size"]').value)>21);
+  assert((await value('size'))>21);
+  await key('Control+z');
+  assert.equal(await value('size'),18);
+  await slider.focus();
+  await key('ArrowRight');
+  assert.equal(await value('size'),19);
+  await atWidth(page,390,740);
+  assert.equal(await focus(),'field:size');
+  const cols=await page.locator('#terminal').getAttribute('data-cols');
+  await page.evaluate(()=>document.documentElement.style.fontSize='175%');
+  await page.waitForFunction(prev=>document.querySelector('#terminal').dataset.cols!==prev,cols);
+  assert.equal((await op('inc:size').boundingBox()).height,48);
+  await targets(page);
+  await end();
+}
+module.exports={touch,staleJob,draft,keyboardViewport,adaptiveInput};

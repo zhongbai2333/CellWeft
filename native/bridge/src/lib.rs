@@ -1,7 +1,10 @@
 //! In-process bindings for SwiftUI and Compose. A handle is local to the
 //! calling thread. Borrowed snapshots and Rust closures never cross the ABI.
 #![deny(unsafe_op_in_unsafe_fn)]
-use cellweft_core::{Intent, Session, Ticket};
+use cellweft_core::{
+    Intent, Session, Ticket,
+    grid::{Event, FrameTime, Metrics, Scene},
+};
 use cellweft_host::{Effect, Host};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -32,6 +35,23 @@ enum Operation {
     Read {
         handle: u64,
     },
+    Frame {
+        handle: u64,
+        metrics: Metrics,
+        #[serde(default)]
+        phase: usize,
+        now_ms: Option<u64>,
+        #[serde(default)]
+        reduced: bool,
+        event: Option<Event>,
+        ticket: Option<Ticket>,
+    },
+    Animate {
+        handle: u64,
+        metrics: Metrics,
+        version: u64,
+        now_ms: u64,
+    },
     Send {
         handle: u64,
         intent: Intent,
@@ -51,6 +71,14 @@ struct Reply<'a> {
     handle: u64,
     effect: Effect,
     screen: cellweft_core::Screen<'a>,
+}
+
+#[derive(Serialize)]
+struct Painted<'a> {
+    api: u16,
+    handle: u64,
+    effect: Effect,
+    scene: &'a Scene,
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -90,6 +118,55 @@ fn run(text: &str, factory: Factory) -> Result<String, &'static str> {
                 (handle, Effect::Updated)
             }
             Operation::Read { handle } => (handle, Effect::Updated),
+            Operation::Animate {
+                handle,
+                metrics,
+                version,
+                now_ms,
+            } => {
+                let host = sessions.get_mut(&handle).ok_or(missing)?;
+                let damage = host.animate(version, metrics, FrameTime::at(now_ms));
+                #[derive(Serialize)]
+                struct Changes<'a> {
+                    api: u16,
+                    handle: u64,
+                    damage: Option<cellweft_core::grid::Damage<'a>>,
+                }
+                return serde_json::to_string(&Changes {
+                    api: API,
+                    handle,
+                    damage,
+                })
+                .map_err(|_| "动画数据无法编码");
+            }
+            Operation::Frame {
+                handle,
+                metrics,
+                phase,
+                now_ms,
+                reduced,
+                event,
+                ticket,
+            } => {
+                let host = sessions.get_mut(&handle).ok_or(missing)?;
+                let effect = match (event, ticket) {
+                    (Some(input), None) => host.event_at(metrics, input),
+                    (None, Some(ticket)) => host.tick(ticket),
+                    (None, None) => Effect::Updated,
+                    _ => return Err("不能在同一帧同时提交输入和任务"),
+                };
+                let scene = match now_ms {
+                    Some(ms) => host.render_at(metrics, FrameTime::at(ms).reduced(reduced)),
+                    None => host.render(metrics, phase),
+                };
+                return serde_json::to_string(&Painted {
+                    api: API,
+                    handle,
+                    effect,
+                    scene,
+                })
+                .map_err(|_| "无法生成字符界面");
+            }
             Operation::Send { handle, intent } => (
                 handle,
                 sessions.get_mut(&handle).ok_or(missing)?.send(intent),

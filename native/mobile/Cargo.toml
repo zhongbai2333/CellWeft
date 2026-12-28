@@ -4,10 +4,12 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 cellweft-bridge = { path = "../bridge" }
-cellweft-catalog.workspace = true
+cellweft-catalog = { workspace = true, features = ["gallery"] }
 
 [lib]
 crate-type = ["rlib"]

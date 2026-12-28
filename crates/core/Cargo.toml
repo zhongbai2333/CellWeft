@@ -4,6 +4,16 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = []
+components = []
+widgets = ["components"]
+art = ["components"]
+motion = ["components"]
+full = ["widgets", "art", "motion"]
 
 [dependencies]
 serde.workspace = true

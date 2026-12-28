@@ -1,52 +1,39 @@
 package dev.cellweft.ui
 
+import android.graphics.Paint
+import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.key.*
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.*
 import androidx.lifecycle.viewmodel.compose.viewModel
-import kotlinx.coroutines.delay
-import org.json.JSONObject
 import java.io.File
-
-internal fun JSONObject.color(key: String) = Color(getInt(key) or 0xff000000.toInt())
-
-@Composable
-private fun colors(theme: JSONObject): ColorScheme {
-    val bg = theme.color("background")
-    val fg = theme.color("foreground")
-    val accent = theme.color("accent")
-    val surface = theme.color("surface")
-    val palette = if (bg.luminance() > .5f) lightColorScheme() else darkColorScheme()
-    return palette.copy(
-        primary = accent, onPrimary = bg, secondary = accent, onSecondary = bg,
-        primaryContainer = accent.copy(alpha = .15f), onPrimaryContainer = accent,
-        secondaryContainer = accent, onSecondaryContainer = bg,
-        background = bg, onBackground = fg, surface = surface, onSurface = fg,
-        surfaceVariant = bg, onSurfaceVariant = theme.color("muted"),
-        surfaceContainer = surface, surfaceContainerHigh = surface,
-        surfaceContainerHighest = bg, outline = theme.color("line"),
-        outlineVariant = theme.color("line").copy(alpha = .5f), error = theme.color("error")
-    )
-}
+import kotlin.math.ceil
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 
 /**
  * Mount a registered Rust page under the current ViewModelStoreOwner.
@@ -70,142 +57,264 @@ fun CellWeftScreen(
     val model = viewModel<Session>(key = "cellweft:$page:${instance.length}:$instance:$directory") {
         Session(page, directory)
     }
-    if (model.failure != null) {
-        Text(model.failure.orEmpty(), modifier.safeDrawingPadding().padding(24.dp))
-        return
-    }
-    val p = model.snapshot ?: return
-    val ticket = p.task?.getLong("ticket")
-    LaunchedEffect(ticket) {
-        if (ticket != null) {
-            while (model.failure == null && model.snapshot?.task?.optLong("ticket") == ticket) {
-                delay(90)
-                model.tick(ticket)
-            }
-        }
-    }
-    LaunchedEffect(model.exiting) {
+    val scene = model.snapshot
+    val background = scene?.theme?.color("background") ?: Color.Black
+    val light = background.luminance() > .5f
+    val currentBars by rememberUpdatedState(onBackgroundChanged)
+    LaunchedEffect(light) { currentBars(light) }
+    LaunchedEffect(model, model.exiting) {
         if (model.exiting) {
             model.exitHandled()
             onExit()
         }
     }
-    val light = p.theme.color("background").luminance() > .5f
-    LaunchedEffect(light) { onBackgroundChanged(light) }
-    BackHandler { model.back() }
-    MaterialTheme(colorScheme = colors(p.theme)) {
-        val c = MaterialTheme.colorScheme
-        Surface(modifier.fillMaxSize(), color = c.background) {
-            Column(Modifier.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
-                val width = Modifier.widthIn(max = 1100.dp).fillMaxWidth()
-                Column(width.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 18.dp)) {
-                    Masthead(p, model)
-                    Form(p, model)
-                    Spacer(Modifier.height(24.dp))
-                }
-                HorizontalDivider()
-                Footer(p, model, width)
+    BackHandler {
+        if (model.failure != null) onExit() else model.back()
+    }
+    model.failure?.let {
+        BasicText(it, modifier.background(Color.Black).safeDrawingPadding().padding(12.dp)
+            .semantics { liveRegion = LiveRegionMode.Assertive },
+            style = TextStyle(fontFamily = FontFamily.Monospace, color = Color.White))
+        return
+    }
+    val ticket = scene?.ticket
+    LaunchedEffect(model, ticket) {
+        if (ticket != null) while (model.snapshot?.ticket == ticket) {
+            delay(95)
+            model.tick(ticket)
+        }
+    }
+    val view = LocalView.current
+    var active by remember(view) { mutableStateOf(view.hasWindowFocus()) }
+    DisposableEffect(view) {
+        val observer = view.viewTreeObserver
+        val listener = ViewTreeObserver.OnWindowFocusChangeListener { active = it }
+        observer.addOnWindowFocusChangeListener(listener)
+        active = view.hasWindowFocus()
+        onDispose { if (observer.isAlive) observer.removeOnWindowFocusChangeListener(listener) }
+    }
+    LaunchedEffect(model) {
+        val scale = coroutineContext[MotionDurationScale]
+        snapshotFlow { scale?.scaleFactor == 0f }.collect { model.motion(it) }
+    }
+    LaunchedEffect(model, scene, active) {
+        if (scene == null || !active) return@LaunchedEffect
+        while (model.snapshot === scene && model.failure == null) {
+            val due = scene.nextDelay ?: break
+            delay(due.coerceAtLeast(34))
+            model.animate(scene)
+        }
+    }
+    // Insets describe the whole window. When embedded in a small pane,
+    // subtract the space outside this pane before applying the IME and bars.
+    // Consuming WindowInsets uses the union with any parent's consumption.
+    var outside by remember(view) { mutableStateOf(WindowInsets(0, 0, 0, 0)) }
+    BoxWithConstraints(modifier.fillMaxSize().background(background)
+        .onGloballyPositioned { bounds ->
+            val origin = bounds.positionInWindow()
+            val root = view.rootView
+            val x = origin.x.roundToInt()
+            val y = origin.y.roundToInt()
+            outside = WindowInsets(x.coerceAtLeast(0), y.coerceAtLeast(0),
+                (root.width - x - bounds.size.width).coerceAtLeast(0),
+                (root.height - y - bounds.size.height).coerceAtLeast(0))
+        }
+        .consumeWindowInsets(outside)
+        .safeDrawingPadding().imePadding()
+        .onPreviewKeyEvent { handleShortcut(it, model) }, contentAlignment = Alignment.TopCenter) {
+        val density = LocalDensity.current
+        val width = constraints.maxWidth
+        val height = constraints.maxHeight
+        if (width == 0 || height == 0) return@BoxWithConstraints
+        val size = with(density) { 16.sp.toPx() * model.textScale }
+        val locales = LocalConfiguration.current.locales
+        val type = remember(size, locales) { GridFont(size, locales) }
+        val unit = GridUnit(width, height, type, with(density) { 48.dp.toPx() })
+        LaunchedEffect(model, unit.metrics) { model.resize(unit.metrics) }
+        if (scene != null && scene.cols == unit.metrics.cols) {
+            key(model, scene.route, scene.scope) { Document(model, scene, unit) }
+        }
+    }
+}
+
+internal class GridUnit(width: Int, val viewport: Int, val type: GridFont, target: Float) {
+    val font = type.size
+    val cell = ceil(maxOf(font * .56f, target / 6)).toInt().coerceAtMost(width / 12).coerceAtLeast(1)
+    // A 42dp line should grow to one 48dp target, not two 42dp rows.
+    private val natural = maxOf(font * 1.5f, target / 2)
+    val line = ceil(if (natural >= target * 5 / 6) maxOf(natural, target) else natural).toInt()
+    val metrics = Metrics((width / cell).coerceIn(12, 0xffff), (viewport / line).coerceIn(6, 0xffff),
+        ceil(target / cell).toInt().coerceIn(1, 6), ceil(target / line).toInt().coerceIn(1, 4))
+}
+
+private fun handleShortcut(event: KeyEvent, model: Session): Boolean {
+    if (event.type != KeyEventType.KeyDown) return false
+    val scene = model.snapshot ?: return false
+    if (event.key == Key.Escape) {
+        model.back()
+        return true
+    }
+    if (!event.isCtrlPressed && !event.isMetaPressed) return false
+    if (scene.scope == "edit" && event.key == Key.Enter) {
+        model.send("commit")
+        return true
+    }
+    val id = when {
+        event.key == Key.S && scene.scope in listOf("main", "edit") -> "save"
+        scene.scope != "main" -> return false
+        event.key == Key.K -> "find"
+        event.key == Key.Z -> if (event.isShiftPressed) "redo" else "undo"
+        event.key == Key.Y -> "redo"
+        else -> return false
+    }
+    model.send("key:$id")
+    return true
+}
+
+@Composable
+private fun Document(model: Session, scene: Page, unit: GridUnit) {
+    val initial = if (scene.scope == "main") model.scrollRows[scene.route] ?: 0f else 0f
+    val scroll = rememberScrollState((initial * unit.line).roundToInt())
+    val line by rememberUpdatedState(unit.line)
+    DisposableEffect(model, scene.route, scene.scope, scroll) {
+        onDispose {
+            if (scene.scope == "main" && line > 0) model.scrollRows[scene.route] = scroll.value / line.toFloat()
+        }
+    }
+    val jump = model.jump
+    val body = scene.rows - scene.footer
+    val visible = unit.viewport - scene.footer * unit.line
+    LaunchedEffect(jump, unit.metrics, scroll.maxValue) {
+        if (jump == null || scroll.maxValue == Int.MAX_VALUE) return@LaunchedEffect
+        scene.nodes.firstOrNull { it.id == jump.id }?.let {
+            val top = it.y * unit.line
+            val end = top + it.height * unit.line
+            if (top < scroll.value || end > scroll.value + visible) {
+                scroll.scrollTo((top - visible / 3).coerceAtLeast(0))
             }
-            p.dialog?.let { Sheet(it, model) }
-            model.editor?.let { EditDialog(it, model) }
+        }
+        model.arrived(jump)
+    }
+    Column(Modifier.semantics { isTraversalGroup = true; paneTitle = scene.title }) {
+        Band(model, scene, unit, 0, body, Modifier.testTag("document")
+            .weight(1f, fill = false).verticalScroll(scroll))
+        if (scene.footer > 0) Band(model, scene, unit, body, scene.rows)
+    }
+}
+
+@Composable
+private fun Band(model: Session, scene: Page, unit: GridUnit, first: Int, end: Int,
+                 modifier: Modifier = Modifier) {
+    val density = LocalDensity.current
+    Box(modifier
+        .size(with(density) { (scene.cols * unit.cell).toDp() },
+              with(density) { ((end - first) * unit.line).toDp() })) {
+        Glyphs(unit, 0, first, end, Modifier.matchParentSize()) { scene.ink }
+        for (layer in scene.layers) {
+            if (layer.y !in first until end) continue
+            key(layer.id) {
+                val bounds = Modifier.absoluteOffset {
+                    IntOffset(layer.x * unit.cell, (layer.y - first) * unit.line)
+                }.size(with(density) { (layer.width * unit.cell).toDp() },
+                       with(density) { (layer.height * unit.line).toDp() })
+                // State is read only by the draw pass, not the semantic tree.
+                Glyphs(unit, layer.x, layer.y, layer.y + layer.height, bounds) { layer.ink }
+            }
+        }
+        scene.nodes.forEachIndexed { index, node ->
+            if (node.y !in first until end) return@forEachIndexed
+            key(node.id) {
+                val bounds = Modifier.absoluteOffset { IntOffset(node.x * unit.cell, (node.y - first) * unit.line) }
+                    .size(with(density) { (node.width * unit.cell).toDp() },
+                          with(density) { (node.height * unit.line).toDp() })
+                    .testTag(node.id)
+                Target(model, scene, node, index, unit, bounds)
+            }
         }
     }
 }
 
 @Composable
-private fun Mark() {
-    val accent = MaterialTheme.colorScheme.primary
-    Canvas(Modifier.size(23.dp)) {
-        val u = size.width / 16f
-        fun ribbon(x: Int, y: Int, w: Int, h: Int) =
-            drawRect(accent, Offset(u * x, u * y), Size(u * w, u * h))
-        ribbon(0, 0, 10, 6)
-        ribbon(11, 0, 5, 9)
-        ribbon(0, 7, 5, 9)
-        ribbon(6, 10, 10, 6)
-    }
-}
-
-@Composable
-private fun Masthead(p: Page, model: Session) {
-    val c = MaterialTheme.colorScheme
-    Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-        Mark()
-        BoxWithConstraints(Modifier.padding(start = 8.dp).weight(1f)) {
-            if (maxWidth.value >= 80 * LocalDensity.current.fontScale) {
-                Text(p.brand, fontFamily = FontFamily.Monospace,
-                    fontWeight = FontWeight.Bold, fontSize = 16.sp, maxLines = 1)
-            }
-        }
-        TextButton({ model.send("cycle_theme") }, Modifier.semantics { contentDescription = "切换主题" }) {
-            Text(p.theme.getString("name"))
-        }
-        TextButton({ model.send("palette") }) { Text("查找") }
-        TextButton({ model.send("help") }) { Text("帮助") }
-    }
-    HorizontalDivider()
-    BoxWithConstraints(Modifier.padding(top = 18.dp, bottom = 16.dp)) {
-        val wide = maxWidth > 550.dp
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text(p.title, Modifier.semantics { heading() }, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                if (p.subtitle.isNotBlank()) {
-                    Text(p.subtitle, Modifier.padding(top = 5.dp), color = c.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium)
+private fun Glyphs(grid: GridUnit, left: Int, first: Int, end: Int, modifier: Modifier,
+                   ink: () -> List<Ink>) {
+    val paint = remember(grid.type) { grid.type.newPaint() }
+    Canvas(modifier) {
+        drawIntoCanvas { context ->
+            val canvas = context.nativeCanvas
+            for (run in ink()) {
+                if (run.y !in first until end) continue
+                val x = ((run.x - left) * grid.cell).toFloat()
+                val y = ((run.y - first) * grid.line).toFloat()
+                val width = (run.width * grid.cell).toFloat()
+                val height = (run.height * grid.line).toFloat()
+                paint.color = run.color
+                if (run.text.isEmpty()) {
+                    canvas.drawRect(x, y, x + width, y + height, paint)
+                } else if (canvas.drawMark(run, x, y + height / 2, grid.cell.toFloat(), height, paint)) {
+                    continue
+                } else if (run.strokes != null) {
+                    paint.strokeWidth = maxOf(1f, grid.font / 16f) * if (run.text.startsWith('━')) 2 else 1
+                    for ((a, b, c, d) in run.strokes) {
+                        canvas.drawLine(x + width * a, y + height * b,
+                            x + width * c, y + height * d, paint)
+                    }
+                } else {
+                    paint.isFakeBoldText = run.bold
+                    paint.textScaleX = 1f
+                    val advance = paint.measureText(run.text)
+                    if (advance > width) paint.textScaleX = width / advance
+                    val baseline = grid.type.baseline(run.text, run.bold)
+                    canvas.drawText(run.text, x + width / 2, y + height / 2 + baseline, paint)
                 }
             }
-            if (wide && p.art.isNotEmpty()) Text(p.art, Modifier.clearAndSetSemantics { },
-                fontFamily = FontFamily.Monospace, color = c.primary, fontSize = 12.sp, lineHeight = 14.sp)
         }
     }
 }
 
-@Composable
-private fun Footer(p: Page, model: Session, modifier: Modifier) {
-    val c = MaterialTheme.colorScheme
-    val error = p.notice.getBoolean("error")
-    val status = when {
-        p.task != null -> p.task.getString("name") + "  " + p.task.getInt("percent") + "%"
-        p.dirty && !error && p.notice.getString("text") == "就绪" -> "有修改待保存"
-        else -> p.notice.getString("text")
-    }
-    BoxWithConstraints(modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-        val scale = LocalDensity.current.fontScale
-        val wide = maxWidth.value >= 630 * scale
-        val compact = maxWidth.value < 318 * scale
-        val message: @Composable (Modifier) -> Unit = { row ->
-            Row(row, verticalAlignment = Alignment.CenterVertically) {
-                Text(status, Modifier.weight(1f).padding(start = 4.dp).semantics {
-                    if (p.task == null) liveRegion = LiveRegionMode.Polite
-                }, style = MaterialTheme.typography.bodySmall,
-                    color = if (error) c.error else if (p.dirty) p.theme.color("warning") else p.theme.color("positive"))
-                when {
-                    p.task != null -> TextButton({ model.send("cancel_task") }) { Text("取消任务") }
-                    p.retry -> TextButton({ model.send("retry") }) { Text("重试") }
-                    else -> TextButton({ model.send("discard") }, enabled = p.dirty) { Text("放弃修改") }
-                }
+// Preserve one-cell geometry even when the device has no symbol fallback.
+private fun android.graphics.Canvas.drawMark(
+    run: Ink, left: Float, center: Float, cell: Float, height: Float, paint: Paint
+): Boolean {
+    val mid = left + cell / 2
+    when (val mark = run.text[0]) {
+        in '▀'..'▐' -> {
+            if (run.text.length != 1) return false
+            val top = center - height / 2
+            val bottom = center + height / 2
+            when (mark) {
+                '▀' -> drawRect(left, top, left + cell, center, paint)
+                in '▁'..'█' -> drawRect(left, bottom - height * (mark - '▀') / 8, left + cell, bottom, paint)
+                '▐' -> drawRect(mid, top, left + cell, bottom, paint)
+                else -> drawRect(left, top, left + cell * ('▐' - mark) / 8, bottom, paint)
             }
         }
-        Column {
-            if (p.task != null) {
-                LinearProgressIndicator(progress = { p.task.getInt("percent") / 100f }, Modifier.fillMaxWidth())
-            }
-            if (!wide) message(Modifier.fillMaxWidth())
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-                if (wide) message(Modifier.weight(1f))
-                val actionWidth = if (wide) Modifier else Modifier.weight(1f)
-                Row(actionWidth.horizontalScroll(rememberScrollState())) {
-                    TextButton({ model.send("undo") }, enabled = p.undo) { Text("撤销") }
-                    TextButton({ model.send("redo") }, enabled = p.redo) { Text("重做") }
-                }
-                if (p.panel.isNotEmpty()) TextButton({ model.send("panel") },
-                    modifier = Modifier.semantics { contentDescription = p.panel }) {
-                    Text(if (compact) "查看" else p.panel, maxLines = 1)
-                }
-                Button({ model.send("save") }, contentPadding = PaddingValues(horizontal = if (compact) 10.dp else 18.dp),
-                    modifier = Modifier.heightIn(min = 48.dp)) { Text(if (p.dirty) "保存 •" else "保存") }
+        '■', '▪' -> {
+            val full = run.text[0] == '■'
+            val w = cell * if (full) .76f else .42f
+            val h = if (full) minOf(height * .55f, cell * 1.4f) else w
+            repeat(run.width) {
+                val x = mid + it * cell
+                drawRect(x - w / 2, center - h / 2, x + w / 2, center + h / 2, paint)
             }
         }
+        '◉', '○' -> {
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = maxOf(1f, cell * .12f)
+            drawCircle(mid, center, cell * .41f, paint)
+            paint.style = Paint.Style.FILL
+            if (run.text == "◉") drawCircle(mid, center, cell * .21f, paint)
+        }
+        '◆' -> {
+            val diamond = android.graphics.Path().apply {
+                moveTo(mid, center - cell * .7f)
+                lineTo(left + cell, center)
+                lineTo(mid, center + cell * .7f)
+                lineTo(left, center)
+                close()
+            }
+            drawPath(diamond, paint)
+        }
+        else -> return false
     }
+    return true
 }

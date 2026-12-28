@@ -10,17 +10,22 @@ import webbrowser
 
 def main():
     parser = argparse.ArgumentParser(description="预览 CellWeft 的本地 Web 示例")
-    parser.add_argument("--grid", action="store_true", help="从字符视图开始")
+    parser.add_argument("--grid", action="store_true", help="兼容旧启动命令，默认即为字符视图")
     pages = parser.add_mutually_exclusive_group()
     pages.add_argument("--profile", action="store_true", help="打开个人资料示例")
+    pages.add_argument("--gallery", action="store_true", help="打开潮汐观测站")
     pages.add_argument("--studio", action="store_true", help="打开排版工作台")
+    pages.add_argument("--monitor", action="store_true", help="对照示例 · 值守概览")
+    pages.add_argument("--adjust", action="store_true", help="对照示例 · 调节灯光")
+    pages.add_argument("--flow", action="store_true", help="多页示例 · 日志导出")
     parser.add_argument("--no-open", action="store_true", help="只打印网址")
     parser.add_argument("--port", type=int, default=8080, help="本地端口，默认 8080，0 表示自动选择")
     args = parser.parse_args()
     if not 0 <= args.port <= 65535:
         parser.error("端口需要在 0 到 65535 之间")
     root = Path(__file__).resolve().parents[1] / "target/site"
-    path = "/profile/" if args.profile else "/studio/" if args.studio else "/"
+    path = next((f"/{page}/" for page in ("gallery", "profile", "studio", "monitor", "adjust", "flow")
+                 if getattr(args, page)), "/")
     if not (root / path.strip("/") / "cellweft_bg.wasm").is_file():
         sys.exit("请先在项目根目录执行 ./scripts/build-web.sh 生成 Web 示例。")
     handler = partial(SimpleHTTPRequestHandler, directory=str(root))

@@ -2,7 +2,10 @@
 const playwright = require('playwright');
 const {serve} = require('./web/harness.cjs');
 const scenarios = {...require('./web/flows.cjs'), ...require('./web/edge.cjs'),
-  ...require('./web/mobile.cjs'), ...require('./web/layout.cjs')};
+  ...require('./web/mobile.cjs'), ...require('./web/layout.cjs'), ...require('./web/responsive.cjs'),
+  ...require('./web/gallery.cjs'), ...require('./web/cues.cjs'),
+  ...require('./web/priorities.cjs'), ...require('./web/composition.cjs'),
+  ...require('./web/baseline.cjs'), ...require('./web/navigation.cjs')};
 
 async function main() {
   const server = await serve();

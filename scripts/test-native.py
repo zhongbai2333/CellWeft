@@ -59,17 +59,22 @@ def transcript(settings, profile, directory):
     print("passed pipe fallback, validation, command palette, read-only fields, cancel, save, conflict")
 
 
-def progress_while_reading(profile):
+def progress_while_reading(profile, directory):
     # Feed commands more often than the worker tick. A scheduler which resets
     # its entire timeout on every input would never finish this task.
-    with tempfile.TemporaryFile() as log, subprocess.Popen(
+    output = directory / "progress"
+    with output.open("wb") as log, subprocess.Popen(
         [profile, "--memory", "--linear"], stdin=subprocess.PIPE, stdout=log,
         encoding="utf-8",
     ) as proc:
         try:
             proc.stdin.write("set 云\ngo alias\nset guest\nsave\ngo check\nrun\n")
-            deadline = time.monotonic() + 2.1
-            while time.monotonic() < deadline:
+            # Keep polling during the task, including on slow CI workers.
+            # A second file handle leaves the subprocess's write offset alone.
+            deadline = time.monotonic() + 12
+            while "guest 是保留名称".encode() not in output.read_bytes():
+                if time.monotonic() >= deadline:
+                    raise AssertionError(output.read_text(encoding="utf-8", errors="replace"))
                 proc.stdin.write("status\n")
                 proc.stdin.flush()
                 time.sleep(.035)
@@ -78,8 +83,7 @@ def progress_while_reading(profile):
         finally:
             if proc.poll() is None:
                 proc.kill()
-        log.seek(0)
-        text = log.read().decode("utf-8")
+        text = output.read_text(encoding="utf-8")
         assert "guest 是保留名称" in text and "已退出" in text and "\x1b" not in text, text
     print("passed linear progress under continuous status requests")
 
@@ -92,7 +96,7 @@ def wait_until(condition, detail, seconds=5):
         time.sleep(0.02)
 
 
-def terminal(binary, path, interact, touch=False):
+def terminal(binary, path, interact, touch=False, motion=False):
     import errno
     import fcntl
     import select
@@ -122,14 +126,18 @@ def terminal(binary, path, interact, touch=False):
     test "$before" = "$after" || exit 92
     """
     proc = subprocess.Popen(
-        ["/bin/sh", "-c", supervise, "cw-test", binary, "--state", path, "--no-motion",
+        ["/bin/sh", "-c", supervise, "cw-test", binary, "--state", path, *([] if motion else ["--no-motion"]),
          "--touch" if touch else "--no-touch"],
         stdin=slave, stdout=slave,
         stderr=slave, preexec_fn=tty, env={**os.environ, "TERM": "xterm-256color"}
     )
 
     def drain():
-        while select.select([master], [], [], 0.025)[0]:
+        # Bound the whole read, not each gap between frames. macOS may
+        # coalesce timers for background tests, so streaming progress can
+        # otherwise keep the driver reading until the job has already ended.
+        deadline = time.monotonic() + 0.025
+        while select.select([master], [], [], max(0, deadline - time.monotonic()))[0]:
             try:
                 part = os.read(master, 65536)
             except OSError as exc:
@@ -139,6 +147,8 @@ def terminal(binary, path, interact, touch=False):
             if not part:
                 break
             output.extend(part)
+            if time.monotonic() >= deadline:
+                return
 
     def diagnostic():
         return f"process={proc.poll()} tail={output[-520:]!r}"
@@ -256,6 +266,21 @@ def interactive(settings, directory):
 
 
 def composed(studio, directory):
+    wide = linear(studio, ["--memory", "--render", "213x45"], [])
+    assert len(wide.splitlines()) == 45 and "第一章" in wide and "分组" in wide
+    scene = json.loads(linear(studio, ["--memory", "--scene", "284x60"], []))
+    assert scene["cols"] == 284 and scene["panes"]["preview"]["x"] > 118
+    assert scene["viewport"]["rows"] == 60 and scene["style"]["margin"] == 5
+    assert scene["style"]["density"] == "comfortable" and scene["style"]["column_gap"] == 4
+    mobile = json.loads(linear(studio, ["--memory", "--touch", "--scene", "40x32"], []))
+    assert mobile["viewport"]["min_h"] == 2 and mobile["style"]["density"] == "auto"
+    assert mobile["panes"]["preview"] is None
+    assert any(n["id"] == "preview" and n["h"] >= 2 and n["w"] >= 6 for n in mobile["nodes"])
+    for bad in [["--render", "10x2"], ["--scene", "abc"], ["--scene", "70000x90"],
+                ["--snapshot", "--scene", "132x45"], ["--render", "65535x65535"]]:
+        p = subprocess.run([studio, "--memory", *bad], capture_output=True, timeout=12)
+        assert p.returncode and b"panicked" not in p.stderr
+    print("passed terminal preview, scene geometry and size validation")
     linear_file = directory / "studio-linear.json"
     out = linear(studio, ["--accessible", "--state", linear_file], [
         "list", "set 19", "go align", "+", "view", "back", "save", "q"
@@ -293,6 +318,58 @@ def composed(studio, directory):
     print("passed PTY layout reflow and parity with linear output")
 
 
+def gallery(binary, directory):
+    def sample(at, *flags):
+        return json.loads(linear(binary, ["--memory", "--scene", "140x44", "--at-ms", str(at), *flags], []))
+
+    a = sample(0)
+    b = sample(2100)
+    assert a["nodes"] == b["nodes"] and a["ink"] == b["ink"]
+    if not (os.environ.get("SSH_CONNECTION") or os.environ.get("SSH_TTY")):
+        assert a["layers"] != b["layers"] and a["next_ms"] > 0
+    assert not sample(400, "--no-motion")["animated"]
+    assert sample(100, "--no-motion")["layers"] == sample(2000, "--no-motion")["layers"]
+    for bad in (["--at-ms", "100"], ["--render","80x24","--at-ms","-1"]):
+        assert subprocess.run([binary,"--memory",*bad],capture_output=True,timeout=12).returncode != 0
+    file = directory / "gallery.json"
+    text = "云海\n\n  归航 e\u0301"
+    out = linear(binary, ["--accessible","--state",file], [
+        "list", "set 站点", "go record", "set 1000000", "go view", "set 航记", "list",
+        "go notes", "lines " + json.dumps(text,ensure_ascii=False), "save","q"
+    ])
+    assert "第 1000000 项" in out and "航海日志" in out and "雾角灯塔" not in out, out
+    assert read(file)["fields"]["notes"] == text and "view" not in read(file)["fields"]
+    print("passed timed previews, reduced motion, million-row navigation and multiline transcripts")
+    if os.name != "posix":
+        return
+
+    file = directory / "gallery-tty.json"
+    def interact(send, resize, expect):
+        expect("灯塔控制")
+        send("\x1b[C")
+        expect("沿岸观测网")
+        send("\x1b[C")
+        expect("航海日志")
+        send("\x1b[B")
+        send("\x1b[B")
+        send("\r")
+        expect("^D")
+        send("\x01")
+        send("\x1b[200~云海\n\x1b[201~")
+        send("\r")
+        send("\x1b[200~  归航 e\u0301\x1b[201~")
+        resize(36,12)
+        time.sleep(.06)
+        send("\x04")
+        send("\x13")
+        wait_until(file.exists,lambda:"gallery edit not saved")
+        send("q")
+
+    terminal(binary,file,interact,motion=True)
+    assert read(file)["fields"]["notes"] == text, read(file)
+    print("passed PTY tabs, newline, resize, Ctrl+D and save with motion enabled")
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin-dir", type=Path, default=Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug")
@@ -301,8 +378,9 @@ def main():
     settings, profile = [args.bin_dir / ("cellweft-" + name + suffix) for name in ("settings", "profile")]
     with tempfile.TemporaryDirectory(prefix="cellweft-") as directory:
         transcript(settings, profile, Path(directory))
-        progress_while_reading(profile)
+        progress_while_reading(profile, Path(directory))
         composed(args.bin_dir / ("cellweft-studio" + suffix), Path(directory))
+        gallery(args.bin_dir / ("cellweft-gallery" + suffix), Path(directory))
         if os.name == "posix":
             interactive(settings, Path(directory))
 

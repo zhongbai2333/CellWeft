@@ -1,108 +1,84 @@
 const assert = require('node:assert/strict');
-const {pageFor, atWidth, audit} = require('./harness.cjs');
-
-async function input(browser, url, engine) {
-  const {page, open, end, focus, state, saved, op, field, key} = await pageFor(browser, url, {hasTouch: true});
+const {audit,pageFor,atWidth}=require('./harness.cjs');
+async function input(browser,url) {
+  const {page,open,end,key,field,edit,op,scope,focus,saved,value}=await pageFor(browser,url);
   await open();
-  for (const w of [1440, 961, 801, 800, 601, 600, 390, 361, 320, 280, 390]) await atWidth(page, w, 790);
-  await field('toc').tap();
-  assert.equal(await field('toc').isChecked(), false);
-  await field('name').fill('');
-  await field('name').tap();
-  const name = () => state().then(s => s.form.nodes.find(n => n.id === 'name').control.value);
-  const sample = '今晨，é🧑‍🚀';
-  if (engine === 'chromium') {
-    // Chromium's composition pipeline, without a physical keyboard or OS IME.
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('Input.imeSetComposition', {text: 'jinchen', selectionStart: 0, selectionEnd: 7});
-    assert.equal(await field('name').inputValue(), 'jinchen');
-    assert.equal(await name(), '');
-    await cdp.send('Input.insertText', {text: sample});
-    assert.equal(await name(), sample);
-    await cdp.detach();
-  } else {
-    await field('name').evaluate((input, text) => {
-      input.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
-      input.value = 'jinchen';
-      input.dispatchEvent(new InputEvent('input', {bubbles: true, isComposing: true}));
-      input.value = text;
-      input.dispatchEvent(new CompositionEvent('compositionend', {data: text, bubbles: true}));
-    }, sample);
-    assert.equal(await name(), sample);
-  }
-  await atWidth(page, 390, 338);
-  assert.equal(await focus(), 'field-name');
-  const bounds = await field('name').boundingBox();
-  assert(bounds.y >= 0 && bounds.y + bounds.height <= 338 - 50, JSON.stringify(bounds));
-  await atWidth(page, 390, 788);
-  await op('palette').tap();
-  await page.locator('#query').evaluate(input => {
-    input.dispatchEvent(new CompositionEvent('compositionstart', {bubbles: true}));
-    input.value = 'shou';
-    input.dispatchEvent(new InputEvent('input', {bubbles: true, isComposing: true}));
-    for (const key of ['/', 'Enter', 'ArrowDown', 'Escape', 's']) {
-      input.dispatchEvent(new KeyboardEvent('keydown', {
-        bubbles: true, key, ctrlKey: key === 's', isComposing: true, cancelable: true,
-      }));
-    }
-  });
-  assert.equal((await state()).dialog.query, '');
-  assert.equal(await saved(), null);
-  await page.locator('#query').evaluate(input => {
-    input.value = '首行';
-    input.dispatchEvent(new CompositionEvent('compositionend', {bubbles: true, data: input.value}));
-  });
-  assert.equal((await state()).dialog.query, '首行');
+  await edit('name','候选 / v ? q',false);
+  await op('edit').dispatchEvent('compositionstart');
+  await key('Control+s');
   await key('Enter');
-  assert.equal(await focus(), 'field-indent');
-  await op('save').tap();
-  assert.equal((await saved()).fields.name, sample);
-  await audit(page, 'touch form');
-  await atWidth(page, 320, 650);
-  await op('palette').tap();
-  await page.locator('#query').fill('字号');
-  await key('Escape');
-  await page.locator('#view').tap();
-  await page.waitForSelector('#cells pre');
-  await atWidth(page, 375, 590);
-  await page.locator('#cells pre').filter({hasText: '首'}).locator('span').filter({hasText: '+'}).first().tap();
-  assert.equal((await state()).form.nodes[0].control.value, 3);
+  await scope('edit');
+  assert.equal(await saved(),null);
+  await op('edit').dispatchEvent('compositionend');
+  await key('Enter');
+  assert.equal(await value('name'),'候选 / v ? q');
+  await key('/');
+  await op('search').dispatchEvent('compositionstart');
+  // Playwright's fill completes its own composition on Firefox. Simulate an
+  // uncommitted candidate and keep the IME session open until compositionend.
+  await op('search').evaluate(input => {
+    input.value = '标题加粗';
+    input.dispatchEvent(new InputEvent('input', {
+      bubbles: true, data: input.value, inputType: 'insertCompositionText', isComposing: true
+    }));
+  });
+  await key('Enter');
+  await scope('palette');
+  assert((await op('pick:1').count())>0);
+  await op('search').dispatchEvent('compositionend');
+  assert.equal(await op('pick:1').count(),0);
+  await key('Enter');
+  assert.equal(await focus(),'field:bold');
+  await key('ArrowUp');
+  await key('ArrowRight');
+  assert.equal(await value('indent'),3);
+  await field('indent').click();
+  await op('edit').fill('-');
+  await key('Enter');
+  assert.equal(await focus(),'edit');
+  assert.equal(await op('edit').inputValue(),'-');
+  await audit(page,'invalid numeric draft');
+  await op('cancel').click();
+  assert.equal(await value('indent'),3);
+  await atWidth(page,320,480);
+  await audit(page,'narrow grid');
   await end();
 }
 
-async function persistence(browser, url) {
-  const {page, context, open, end, state, saved, op, field, notify} = await pageFor(browser, url);
+async function persistence(browser,url) {
+  const {page,context,open,end,state,saved,op,edit,notify}=await pageFor(browser,url);
   await open();
-  const other = await context.newPage();
-  await other.goto(url + '/');
+  const other=await context.newPage();
+  await other.goto(url+'/');
   await other.waitForSelector('body[data-ready]');
-  await field('name').fill('另一页');
+  await edit('name','另一页');
   await op('save').click();
-  await other.fill('#field-name', '本页');
+  await other.click('[data-op="field:name"]');
+  await other.fill('[data-op=edit]','本页');
+  await other.click('[data-op=commit]');
   await other.click('[data-op=save]');
-  await other.waitForFunction(() => document.querySelector('#error').textContent.includes('其他页面'));
-  assert.equal((await saved()).fields.name, '另一页');
+  await other.waitForFunction(()=>document.querySelector('#error').textContent.includes('其他页面'));
+  assert.equal((await saved()).fields.name,'另一页');
   await other.close();
-  await page.evaluate(() => localStorage.setItem('cellweft.settings.v1', 'broken'));
+  await page.evaluate(()=>localStorage.setItem('cellweft.settings.v1','broken'));
   await page.reload();
   await notify('保护原内容');
-  await field('name').fill('草稿');
+  await edit('name','草稿');
   await op('save').click();
   await notify('保存失败');
-  assert.equal((await state()).dirty, true);
-  assert.equal(await page.evaluate(() => localStorage.getItem('cellweft.settings.v1')), 'broken');
+  assert.equal((await state()).dirty,true);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('cellweft.settings.v1')),'broken');
   await end();
-  const blocked = await pageFor(browser, url);
-  await blocked.context.addInitScript(() => {
-    Object.defineProperty(window, 'localStorage', {get() { throw new Error('denied'); }});
+  const blocked=await pageFor(browser,url);
+  await blocked.context.addInitScript(()=>{
+    Object.defineProperty(window,'localStorage',{get(){throw new Error('denied');}});
   });
   await blocked.open();
   await blocked.notify('浏览器不允许');
-  await blocked.field('name').fill('本次草稿');
+  await blocked.edit('name','本次草稿');
   await blocked.op('save').click();
   await blocked.notify('保存失败');
-  assert.equal((await blocked.state()).dirty, true);
+  assert.equal((await blocked.state()).dirty,true);
   await blocked.end();
 }
-
-module.exports = {input, persistence};
+module.exports={input,persistence};

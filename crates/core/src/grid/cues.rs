@@ -1,0 +1,76 @@
+//! Fixed-cell affordances. Geometry belongs to the region, never to the
+//! number of bytes in a localized label or its decorative punctuation.
+use super::{Cells, Region, Scene};
+use crate::Cues;
+use unicode_width::UnicodeWidthStr;
+
+impl Region {
+    /// Excludes informational landmarks, focus-only labels, locked values
+    /// and exhausted step buttons. Native editors handle their own feedback.
+    pub fn actionable(&self) -> bool {
+        !self.disabled
+            && !matches!(
+                self.role,
+                "heading" | "read" | "label" | "status" | "input" | "number" | "textarea"
+            )
+    }
+}
+
+impl Scene {
+    /// Inset the ink, not the target. Reserve the same focus strip on
+    /// both sides before wrapping so a focus change cannot move a label.
+    pub(super) fn control_inset(&self, width: u16) -> u16 {
+        self.style
+            .control_padding
+            .max(1)
+            .min((width.saturating_sub(12) / 2).max(1))
+    }
+
+    /// Keep both edges even if the inner text needs ellipsizing. Numeric
+    /// values prefer a snug frame; text entries use the entire available line.
+    pub(super) fn framed(
+        &mut self,
+        r: Cells,
+        text: &str,
+        edges: [char; 2],
+        color: u32,
+        snug: bool,
+    ) {
+        if r.w < 3 {
+            self.center(r, text, color);
+            return;
+        }
+        let width = if snug {
+            (text.width() + 4).min(r.w.into()) as u16
+        } else {
+            r.w
+        };
+        let span = r.sub((r.w - width) / 2, width);
+        let [l, r] = edges;
+        let left = span.sub(0, 1);
+        let right = span.tail(1);
+        if l != ' ' {
+            self.strong(left, &l.to_string(), color);
+        }
+        if r != ' ' {
+            self.strong(right, &r.to_string(), color);
+        }
+        let center = span.sub(1, width - 2);
+        if snug {
+            self.center(center, text, color);
+        } else {
+            let inset = u16::from(width >= 7 && text.width() + 4 <= usize::from(width));
+            self.put(center.skip(inset), text, color);
+        }
+    }
+
+    pub(super) fn keycap(&mut self, r: Cells, label: &str, cues: Cues, disabled: bool, color: u32) {
+        let (edges, color) = if disabled {
+            (cues.disabled, self.theme.muted)
+        } else {
+            (cues.button, color)
+        };
+        self.fill(r, self.theme.surface);
+        self.framed(r, label, edges, color, true);
+    }
+}

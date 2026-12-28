@@ -1,12 +1,8 @@
-//! Browser bridge. JavaScript owns native DOM input, composition and focus.
-//! A single Session backs both the semantic form and the optional character view.
-use crate::{
-    Document, Intent, Motion, Reject, Session, Signal,
-    grid::{Grid, Input, Key},
-};
-use ratzilla::{
-    DomBackend,
-    ratatui::{Terminal, TerminalOptions, Viewport, backend::Backend, layout::Rect},
+//! WASM owns layout, hit targets, commands and durable state. The browser owns
+//! scrolling, native keyboard composition and the accessibility tree.
+use cellweft_core::{
+    Document, Reject, Session, Signal,
+    grid::{Event, Metrics, Surface},
 };
 use std::cell::RefCell;
 use wasm_bindgen::prelude::*;
@@ -63,9 +59,7 @@ impl Local {
 struct Client {
     s: Session,
     local: Result<Local, &'static str>,
-    grid: Grid,
-    input: Input,
-    terminal: Option<Terminal<DomBackend>>,
+    surface: Surface,
 }
 
 thread_local! {
@@ -80,9 +74,7 @@ pub fn install(mut s: Session) {
         *app = Some(Client {
             s,
             local,
-            grid: Grid::embedded(),
-            input: Input::default(),
-            terminal: None,
+            surface: Surface::default(),
         })
     });
 }
@@ -119,34 +111,80 @@ impl Client {
                     return Effect::Rejected;
                 }
             }
-            Ok(Signal::BeginEdit | Signal::None) if self.input.editing().is_some() => {
-                // DOM owns the uncommitted string, including pending IME candidates.
-                self.input = Input::default();
-                return Effect::Edit;
-            }
+            Ok(Signal::BeginEdit) => return Effect::Edit,
             Ok(Signal::Exit) => return Effect::Rejected,
-            _ => {}
+            Ok(Signal::None) => {}
         }
         Effect::Updated
     }
 }
-
 #[wasm_bindgen]
 pub fn cw_state(phase: usize) -> String {
     with(|app| serde_json::to_string(&app.s.screen(phase)).expect("serializable screen"))
 }
 
 #[wasm_bindgen]
-pub fn cw_send(request: &str) -> Effect {
+pub fn cw_frame(cols: u16, rows: u16, min_w: u16, min_h: u16, phase: usize) -> String {
     with(|app| {
-        let Ok(intent) = serde_json::from_str::<Intent>(request) else {
-            app.s.notify("无法识别该操作", true);
+        let scene = app.surface.render(
+            &app.s,
+            Metrics {
+                cols,
+                rows,
+                min_w,
+                min_h,
+            },
+            phase,
+        );
+        serde_json::to_string(scene).expect("serializable grid")
+    })
+}
+
+#[wasm_bindgen]
+pub fn cw_frame_at(
+    cols: u16,
+    rows: u16,
+    min_w: u16,
+    min_h: u16,
+    now_ms: f64,
+    reduced: bool,
+) -> String {
+    with(|app| {
+        let time = cellweft_core::grid::FrameTime::at(now_ms as u64).reduced(reduced);
+        let scene = app.surface.render_at(
+            &app.s,
+            Metrics {
+                cols,
+                rows,
+                min_w,
+                min_h,
+            },
+            time,
+        );
+        serde_json::to_string(scene).expect("serializable grid")
+    })
+}
+#[wasm_bindgen]
+pub fn cw_animate(version: f64, now_ms: f64) -> String {
+    with(|app| {
+        let Some(metrics) = app.surface.scene().map(|s| s.viewport()) else {
+            return "null".into();
+        };
+        let time = cellweft_core::grid::FrameTime::at(now_ms as u64);
+        let patch = app.surface.animate(&app.s, version as u64, metrics, time);
+        serde_json::to_string(&patch).expect("serializable damage")
+    })
+}
+#[wasm_bindgen]
+pub fn cw_event(request: &str) -> Effect {
+    with(|app| {
+        let Ok(event) = serde_json::from_str::<Event>(request) else {
             return Effect::Rejected;
         };
-        if matches!(intent, Intent::Quit) {
+        if event.id == "key:quit" {
             return Effect::Rejected;
         }
-        let result = app.input.issue(&mut app.s, intent);
+        let result = app.surface.dispatch(&mut app.s, event);
         app.resolve(result)
     })
 }
@@ -156,76 +194,4 @@ pub fn cw_step(ticket: u32) {
     with(|app| {
         let _ = app.s.advance(ticket);
     });
-}
-
-#[wasm_bindgen]
-pub fn cw_art(phase: usize) -> String {
-    with(|app| app.s.art_frame(phase).to_owned())
-}
-
-#[wasm_bindgen]
-pub fn cw_detach() {
-    with(|app| {
-        app.grid.invalidate();
-        app.terminal = None;
-    });
-}
-
-#[wasm_bindgen]
-pub fn cw_paint(phase: usize, touch_hints: bool) -> Result<u32, JsValue> {
-    with(|app| {
-        app.grid.set_touch_hints(touch_hints);
-        if app.terminal.is_none() {
-            let mut backend = DomBackend::new_by_id("cells").map_err(|e| e.to_string())?;
-            // DomBackend::size estimates the whole browser window. Its actual
-            // cells are measured within this container. Pin the viewport to
-            // that measurement and recreate on resize so the two never diverge.
-            let size = backend
-                .window_size()
-                .map_err(|e| e.to_string())?
-                .columns_rows;
-            if size.width < 24 || size.height < 6 || size.area() > 32_000 {
-                return Err(JsValue::from_str("窗口尺寸不适合字符视图"));
-            }
-            let viewport = Viewport::Fixed(Rect::new(0, 0, size.width, size.height));
-            app.terminal = Some(
-                Terminal::with_options(backend, TerminalOptions { viewport })
-                    .map_err(|e| e.to_string())?,
-            );
-        }
-        app.terminal
-            .as_mut()
-            .unwrap()
-            .draw(|frame| app.grid.draw(frame, &app.s, &app.input, phase))
-            .map_err(|e| e.to_string())?;
-        Ok(app.grid.generation() as u32)
-    })
-}
-
-#[wasm_bindgen]
-pub fn cw_key(name: &str) -> Effect {
-    let key = match name {
-        "ArrowUp" => Key::Up,
-        "ArrowDown" => Key::Down,
-        "ArrowLeft" => Key::Move(Motion::Left, false),
-        "ArrowRight" => Key::Move(Motion::Right, false),
-        "Enter" => Key::Enter,
-        "F2" => Key::F2,
-        " " | "-" | "+" | "?" | "/" | "x" | "v" => Key::Char(name.chars().next().unwrap()),
-        _ => return Effect::Rejected,
-    };
-    with(|app| {
-        let result = app.input.key(&mut app.s, key);
-        app.resolve(result)
-    })
-}
-
-#[wasm_bindgen]
-pub fn cw_click(version: u32, col: u16, row: u16) -> Effect {
-    with(|app| {
-        let result = app
-            .grid
-            .click(u64::from(version), col, row, &mut app.s, &mut app.input);
-        app.resolve(result)
-    })
 }

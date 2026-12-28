@@ -1,94 +1,260 @@
-import {byId, inComposition} from './fields.js';
-import {cw_key, cw_paint, cw_detach, cw_click} from './cellweft.js';
-import {TouchPad} from './touch.js';
+// Draw independent tiles to avoid both canvas dimension limits and a
+// screen reader interpreting the decorative characters as ordinary text.
+export const rgb = n => '#' + n.toString(16).padStart(6, '0');
+const forced = matchMedia('(forced-colors: active)');
 
-const keys = new Set(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter', ' ', '-', '+', '?', '/', 'x', 'v', 'F2']);
+export function metrics(app) {
+  const style = getComputedStyle(app);
+  const font = parseFloat(style.fontSize) || 16;
+  const width = app.clientWidth;
+  const cw = Math.min(Math.max(8,Math.ceil(font * 0.55)), Math.max(1, width / 12));
+  const coarse = matchMedia('(any-pointer: coarse)').matches || width <= 640;
+  const line = Math.max(24, Math.ceil(font * 1.5));
+  const rh = coarse && line >= 40 ? Math.max(48, line) : line;
+  const view = window.visualViewport;
+  const height = view && view.scale === 1 ? Math.min(innerHeight, view.height) : innerHeight;
+  return {
+    cw, rh, font:Math.min(font, cw * 2), family:style.fontFamily,
+    // The ABI uses two unsigned 16-bit dimensions.
+    cols: Math.max(12, Math.min(0xffff, Math.floor(width / cw))),
+    rows: Math.max(6, Math.min(0xffff, Math.floor(height / rh))),
+    minW:coarse ? Math.ceil(48 / cw) : 1,
+    minH:coarse ? Math.ceil(48 / rh) : 1,
+  };
+}
 
-// An opt-in view of the *same* session. Tabs, browser shortcuts and composing
-// input stay with the browser. Only the grid's own keys enter the Rust adapter.
-export class Grid {
-  area = byId('grid');
-  cells = byId('cells');
-  section = byId('terminal');
-  generation = 0;
-  size = '';
-  pending = 0;
+// A pinned suffix stays in document reading order. Layout and hit targets
+// share the same origin even with a safe area or a browser zoom change.
+export function bands(scene) {
+  const start = scene.rows - scene.footer;
+  const inside = r => r.y < start;
+  const tail = list => list.filter(r => !inside(r)).map(r => ({...r, y:r.y-start}));
+  return scene.footer
+    ? [{...scene, rows:start, ink:scene.ink.filter(inside), nodes:scene.nodes.filter(inside)},
+       {...scene, rows:scene.footer, ink:tail(scene.ink), nodes:tail(scene.nodes)}]
+    : [scene, {...scene, rows:0, ink:[], nodes:[]}];
+}
 
-  constructor(apply, toggle, refresh) {
-    byId('view').onclick = toggle;
-    this.touch = new TouchPad(this.cells, key => apply(cw_key(key)));
-    this.area.addEventListener('keydown', e => {
-      if (inComposition(e) || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        toggle();
-      } else if (keys.has(e.key)) {
-        e.preventDefault();
-        e.stopPropagation();
-        apply(cw_key(e.key));
+// One font pair for the visible tiles, footer and animation planes. Changing
+// a web font can change its ink even if the computed CSS stays identical.
+let profile;
+export function resetFonts() { profile = undefined; }
+
+// The grid supplies either an ASCII span or an entire grapheme. Move Han
+// punctuation with the ideographs, never center each glyph independently.
+const han = /^[\u2e80-\u2fdf\u3000-\u303f\u31c0-\u31ef\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\ufe10-\ufe19\ufe30-\ufe6f\uff01-\uff60\u{20000}-\u{2fa1f}\u{30000}-\u{3347f}]/u;
+
+function opticalShift(context, font, dpr) {
+  const center = sample => {
+    const m = context.measureText(sample);
+    const top = -m.actualBoundingBoxAscent, bottom = m.actualBoundingBoxDescent;
+    return bottom > top ? (top + bottom) / 2 : NaN;
+  };
+  const dy = (center('H08') - center('国中')) * dpr;
+  if (!Number.isFinite(dy)) return 0;
+  const cap = Math.floor(font * dpr / 4);
+  return Math.sign(dy) * Math.min(cap, Math.round(Math.abs(dy))) / dpr;
+}
+
+export function paint(container, scene, {cw, rh, font, family = 'ui-monospace, Menlo, Consolas, monospace'}) {
+  const dpr = window.devicePixelRatio || 1;
+  if (!profile || profile.font !== font || profile.family !== family || profile.dpr !== dpr)
+    profile = {font, family, dpr, offsets:[]};
+  const colCount = Math.max(1, Math.floor(3072 / (cw * dpr)));
+  const rowCount = Math.max(1, Math.min(48, Math.floor(3072 / (rh * dpr))));
+  const colors = scene.theme;
+  // In WebKit a canvas can resolve system color keywords in a different
+  // scheme from the page. Resolve both colors using the actual document.
+  const system = forced.matches && getComputedStyle(document.documentElement);
+  const paper = system && system.backgroundColor;
+  const ink = system && system.color;
+  const across = Math.ceil(scene.cols / colCount);
+  const pieces = Array.from({length:across * Math.ceil(scene.rows / rowCount)}, () => []);
+  for (const run of scene.ink) {
+    const first = Math.floor(run.y / rowCount);
+    const last = Math.floor((run.y + run.h - 1) / rowCount);
+    const left = Math.floor(run.x / colCount);
+    const right = Math.floor((run.x + run.w - 1) / colCount);
+    for (let row = first; row <= last; row++)
+      for (let col = left; col <= right; col++) pieces[row*across+col].push(run);
+  }
+  // Round the shared edges once in device pixels to avoid narrow seams at
+  // fractional zoom. A glyph crossing a tile boundary is clipped on both sides.
+  const bounds = container.getBoundingClientRect();
+  const edge = (i, count, limit, unit) => Math.round(Math.min(i*count, limit)*unit*dpr);
+  while (container.children.length > pieces.length) {
+    const unused = container.lastChild;
+    unused.width = unused.height = 0;
+    unused.remove();
+  }
+  for (let i = 0; i < pieces.length; ++i) {
+    let canvas = container.children[i];
+    if (!canvas) canvas = container.appendChild(document.createElement('canvas'));
+    const col = i % across, row = Math.floor(i / across);
+    const x0 = edge(col, colCount, scene.cols, cw);
+    const y0 = edge(row, rowCount, scene.rows, rh);
+    const width = edge(col+1, colCount, scene.cols, cw)-x0;
+    const height = edge(row+1, rowCount, scene.rows, rh)-y0;
+    canvas.style.left = (x0/dpr) + 'px';
+    canvas.style.top = (y0/dpr) + 'px';
+    canvas.style.width = (width/dpr) + 'px';
+    canvas.style.height = (height/dpr) + 'px';
+    if (bounds.top + y0/dpr > 2 * innerHeight || bounds.top + (y0+height)/dpr < -innerHeight) {
+      canvas.width = canvas.height = 0;
+      continue;
+    }
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    const context = canvas.getContext('2d');
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, width, height);
+    context.setTransform(dpr, 0, 0, dpr, -x0, -y0);
+    context.textAlign = 'center';
+    context.textBaseline = 'middle';
+    for (const {x,y,w,h,text,color,bold,strokes} of pieces[i]) {
+      const reverse = color === colors.background || color === colors.surface;
+      context.fillStyle = system ? (reverse ? paper : ink) : rgb(color);
+      if (!text) {
+        context.fillRect(x*cw, y*rh, w*cw, h*rh);
+        continue;
       }
-    });
-    this.cells.addEventListener('click', e => {
-      if (this.touch.ignoreClick(e)) return;
-      const line = this.cells.querySelector('pre');
-      if (!line || !this.generation || this.pending) return;
-      const r = line.getBoundingClientRect();
-      const col = Math.floor((e.clientX - r.left) / (r.width / line.children.length));
-      const row = Math.floor((e.clientY - r.top) / r.height);
-      if (col < 0 || row < 0 || col >= line.children.length || row >= line.parentNode.children.length) return;
-      this.area.focus({preventScroll: true});
-      apply(cw_click(this.generation, col, row));
-    });
-    const resize = () => {
-      if (!this.active || this.pending) return;
-      this.pending = requestAnimationFrame(() => {
-        this.pending = 0;
-        if (this.active) {
-          this.detach();
-          refresh();
+      // Common control marks must not depend on fallback glyph coverage.
+      const cx = (x+w/2)*cw, cy = (y+h/2)*rh;
+      // Block elements occupy precise fractions of a cell. Snap shared
+      // edges to the same device pixel on both sides of a canvas tile.
+      const block = text.codePointAt(0);
+      if (block >= 0x2580 && block <= 0x2590 && text.length === 1) {
+        const snap = v => Math.round(v*dpr)/dpr;
+        const x1 = snap((x + (block === 0x2590 ? .5 : 0))*cw);
+        const x2 = snap((x + (block > 0x2588 && block < 0x2590 ? (0x2590-block)/8 : 1))*cw);
+        const y1 = snap((y + (block > 0x2580 && block < 0x2588 ? (0x2588-block)/8 : 0))*rh);
+        const y2 = snap((y + (block === 0x2580 ? .5 : 1))*rh);
+        context.fillRect(x1,y1,x2-x1,y2-y1);
+        continue;
+      }
+      if (text.startsWith('■') || text.startsWith('▪')) {
+        const filled = text.startsWith('■');
+        const width = cw*(filled ? .76 : .42), height = filled ? Math.min(rh*.55,cw*1.4) : width;
+        for (let j=0;j<w;j++) context.fillRect((x+j+.5)*cw-width/2,cy-height/2,width,height);
+        continue;
+      }
+      if (text === '○' || text === '◉') {
+        context.lineWidth = Math.max(1,cw*.12);
+        context.strokeStyle = context.fillStyle;
+        context.beginPath(); context.arc(cx,cy,cw*.41,0,2*Math.PI); context.stroke();
+        if (text === '◉') {
+          context.beginPath(); context.arc(cx,cy,cw*.21,0,2*Math.PI); context.fill();
         }
-      });
-    };
-    window.addEventListener('resize', resize);
-    new ResizeObserver(resize).observe(this.cells);
-  }
-
-  get active() { return !this.section.hidden; }
-
-  toggle(on) {
-    this.section.hidden = !on;
-    byId('main').hidden = on;
-    byId('view').textContent = on ? '返回表单' : '字符视图';
-    if (on) this.area.focus({preventScroll: true});
-    else this.detach();
-    window.scrollTo(0, 0);
-  }
-
-  detach() {
-    cw_detach();
-    this.size = '';
-    this.generation = 0;
-    this.cells.replaceChildren();
-  }
-
-  paint(phase, current) {
-    if (!this.active || this.pending) return;
-    const {width, height} = this.cells.getBoundingClientRect();
-    const size = width + '/' + height;
-    if (size !== this.size) {
-      this.detach();
-      this.size = size;
+        continue;
+      }
+      if (text === '◆') {
+        context.beginPath();
+        context.moveTo(cx,cy-cw*.7); context.lineTo(cx+cw*.5,cy);
+        context.lineTo(cx,cy+cw*.7); context.lineTo(cx-cw*.5,cy); context.fill();
+        continue;
+      }
+      if (strokes) {
+        context.strokeStyle = context.fillStyle;
+        context.lineWidth = Math.max(1, font / 16) * (text.startsWith('━') ? 2 : 1);
+        context.lineCap = 'square';
+        context.beginPath();
+        for (const [a,b,c,d] of strokes) {
+          context.moveTo((x+w*a/12)*cw, (y+h*b/12)*rh);
+          context.lineTo((x+w*c/12)*cw, (y+h*d/12)*rh);
+        }
+        context.stroke();
+        continue;
+      }
+      context.font = (bold ? 'bold ' : '') + font + 'px ' + family;
+      const dy = han.test(text) && !text.includes('\ufe0f')
+        ? (profile.offsets[bold ? 1 : 0] ??= opticalShift(context, font, dpr)) : 0;
+      context.fillText(text, cx, cy + .5 + dy, w*cw);
     }
-    if (!width || !height) return;
-    this.generation = cw_paint(phase, byId('touch-pad').getClientRects().length > 0);
-    this.touch.update(current);
-    const line = this.cells.querySelector('pre');
-    if (line) {
-      // Every physical cell has a span. Double-width glyphs consume two spans.
-      line.style.width = line.children.length + 'ch';
-    }
-    const description = current ? [current.label, current.display, current.help].filter(Boolean).join('，') : '';
-    const live = byId('grid-describe');
-    if (live.textContent !== description) live.textContent = description;
   }
+}
+
+// Keep each input and button in the tree across ordinary repaints. Replacing
+// an input even with an identical one loses IME candidates and selection.
+export function reconcile(container, scene, {cw, rh}) {
+  const previous = new Map(Array.from(container.children, el => [el.dataset.op, el]));
+  const nodes = new Map();
+  let cursor = container.firstElementChild;
+  for (const r of scene.nodes) {
+    const entry = ['input','number','textarea'].includes(r.role);
+    const staticText = ['heading','status','read','label'].includes(r.role);
+    const level = r.level >= 1 && r.level <= 6 && Number.isInteger(r.level)
+      ? r.level : (r.id === 'title' ? 1 : 2);
+    const tag = r.role === 'textarea' ? 'textarea' : entry || r.range ? 'input' :
+      r.role === 'heading' ? 'h' + level : staticText ? 'div' : 'button';
+    let el = previous.get(r.id);
+    const fresh = !el || el.localName !== tag || el.dataset.role !== r.role;
+    if (fresh) el = document.createElement(tag);
+    else previous.delete(r.id);
+    nodes.set(r.id, el);
+    el.dataset.role = r.role;
+    el.dataset.op = r.id;
+    el.id = 'cw-' + r.id;
+    const style = el.style;
+    style.left = (r.x*cw) + 'px';
+    style.top = (r.y*rh) + 'px';
+    style.width = (r.w*cw) + 'px';
+    style.height = (r.h*rh) + 'px';
+    if (entry) {
+      if (fresh) {
+        if (tag !== 'textarea') el.type = 'text';
+        el.inputMode = r.role === 'number' ? 'decimal' : 'text';
+        el.autocomplete = 'off';
+        el.enterKeyHint = tag === 'textarea' ? 'enter' : r.id === 'edit' ? 'done' : 'search';
+        el.value = r.value;
+      }
+      el.setAttribute('aria-label', r.label);
+    } else if (r.range) {
+      const [min, value, max] = r.range;
+      el.type = 'range';
+      style.setProperty('--thumb-width',cw+'px');
+      el.min = min; el.max = max; el.step = 1;
+      if (!el.matches(':active')) el.value = value;
+      el.setAttribute('aria-label', r.label);
+      el.setAttribute('aria-valuetext', r.value);
+    } else if (staticText) {
+      if (r.role === 'read' && r.id.startsWith('field:')) el.tabIndex = -1;
+      if (r.role === 'label') el.setAttribute('aria-hidden','true');
+      else {
+        const text = r.role === 'heading' ? r.label : [r.label, r.value, r.help].filter(Boolean).join('，');
+        if (r.role === 'heading') el.setAttribute('aria-description', [r.value,r.help].filter(Boolean).join('，'));
+        if (el.textContent !== text) el.textContent = text;
+        // The drawing underneath is the visible text.
+        el.style.clipPath = 'inset(50%)';
+        el.style.overflow = 'hidden';
+      }
+    } else {
+      el.type = 'button';
+      const value = r.checked === null && !['button','option'].includes(r.role) && r.value;
+      // A segmented field can expose both the picker and its active option.
+      // Keep their visible label first, then distinguish opening vs choosing.
+      const name = r.role === 'combobox' ? r.label + '，打开选项' : r.label;
+      el.setAttribute('aria-label', value ? name + '，' + value : name);
+      if (r.role === 'switch') {
+        el.setAttribute('role','switch');
+        el.setAttribute('aria-checked',String(r.checked));
+      } else if (r.checked !== null) el.setAttribute('aria-pressed',String(r.checked));
+      if (typeof r.expanded === 'boolean') el.setAttribute('aria-expanded',String(r.expanded));
+      else el.removeAttribute('aria-expanded');
+      if (r.role === 'combobox') el.setAttribute('aria-haspopup','dialog');
+      el.setAttribute('aria-disabled',String(r.disabled));
+      // Keep every button in the accessibility tree. Only the current
+      // member of an arrow-navigable group participates in sequential Tab.
+      el.tabIndex = r.disabled || r.tab_stop === false ? -1 : 0;
+    }
+    if (!staticText) {
+      el.setAttribute('aria-invalid',String(r.invalid));
+      const hint = r.tab_stop === true ? [r.help, '用左右方向键切换，Tab 离开本组。'].filter(Boolean).join(' ') : r.help;
+      if (hint) el.setAttribute('aria-description',hint);
+      else el.removeAttribute('aria-description');
+    }
+    if (el !== cursor) container.insertBefore(el, cursor);
+    cursor = el.nextElementSibling;
+  }
+  for (const el of previous.values()) el.remove();
+  return nodes;
 }

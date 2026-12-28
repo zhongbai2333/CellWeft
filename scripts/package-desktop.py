@@ -11,17 +11,20 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+import notices
+
 ROOT = Path(__file__).resolve().parents[1]
 UNIVERSAL = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
 
 
-def bundle(path, name, identifier, version, icon, binaries, work):
+def bundle(path, name, identifier, version, icon, binaries, work, licenses):
     contents = path / "Contents"
     binary = contents / "MacOS" / name
     resources = contents / "Resources"
     icons = work / "App.iconset"
     for folder in (binary.parent, resources, icons):
         folder.mkdir(parents=True)
+    licenses.rename(resources / "Licenses")
     if len(binaries) == 1:
         shutil.copyfile(binaries[0], binary)
     else:
@@ -46,9 +49,12 @@ def bundle(path, name, identifier, version, icon, binaries, work):
 
 def build(folder, selection, target):
     # Read Cargo's actual output, including configured target-dir overrides.
+    # Only strip the final executable. Preserve debug info in the build
+    # cache and in static libraries consumed by foreign toolchains.
+    flags = [] if os.getenv("CARGO_PROFILE_RELEASE_STRIP") else ["--", "-C", "strip=symbols"]
     output = subprocess.check_output(
-        ["cargo", "build", "--locked", "--release", "--target", target,
-         "--message-format=json-render-diagnostics", *selection], cwd=folder)
+        ["cargo", "rustc", "--locked", "--release", "--target", target,
+         "--message-format=json-render-diagnostics", *selection, *flags], cwd=folder)
     executables = [item["executable"] for item in map(json.loads, output.splitlines())
                    if item.get("reason") == "compiler-artifact" and item.get("executable")]
     if len(executables) != 1:
@@ -62,8 +68,11 @@ def main():
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--universal", action="store_true", help="macOS 双架构通用包")
     target.add_argument("--target", help="已配置编译器和链接器的 Rust 桌面目标")
+    parser.add_argument("--demo", choices=["studio", "gallery", "flow"], help="桌面示例的默认页面")
     parser.add_argument("output", nargs="?", type=Path, help="输出目录，默认为项目下的 dist")
     args = parser.parse_args()
+    if args.project and args.demo:
+        parser.error("--demo 仅用于框架示例")
     project = args.project.resolve() if args.project else ROOT
     folder = project if args.project else ROOT / "native"
     if not (folder / "Cargo.toml").is_file():
@@ -83,7 +92,7 @@ def main():
     else:
         package = next(p for p in meta["packages"] if p["name"] == "cellweft-egui")
         name, identifier = "CellWeft", "dev.cellweft.desktop"
-        selection = ["-p", "cellweft-egui", "--example", "studio"]
+        selection = ["-p", "cellweft-egui", "--example", args.demo or "studio"]
 
     triple = args.target or os.getenv("CARGO_BUILD_TARGET")
     if not triple:
@@ -109,13 +118,22 @@ def main():
         work = Path(tmp)
         result = work / dest.name
         binaries = [build(folder, selection, target) for target in targets]
+        licenses = work / (name + "-licenses")
+        license_flags = ["--no-default-features", "--features=desktop"] if args.project else ["--package=cellweft-egui"]
+        if notices.collect(licenses, folder, targets, license_flags):
+            parser.error("请先补齐缺少的依赖许可文本，再重新打包")
         if suffix == ".app":
             icon = project / "native/ios/Demo/Assets.xcassets/AppIcon.appiconset/CellWeft.png"
-            bundle(result, name, identifier, package["version"], icon, binaries, work)
+            bundle(result, name, identifier, package["version"], icon, binaries, work, licenses)
         else:
             shutil.copy2(binaries[0], result)
         if os.path.lexists(dest):
             parser.error(f"已存在，未覆盖 {dest}")
+        if suffix != ".app":
+            companion = dest.parent / licenses.name
+            if os.path.lexists(companion):
+                parser.error(f"已存在，未覆盖 {companion}")
+            licenses.rename(companion)
         result.rename(dest)
     print(dest)
 

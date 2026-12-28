@@ -53,6 +53,8 @@ pub enum Control {
     Text {
         value: String,
         limit: usize,
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        multiline: bool,
     },
     Button,
 }
@@ -61,6 +63,15 @@ pub enum Control {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Presentation {
+    #[cfg(feature = "components")]
+    Disclosure,
+    #[cfg(feature = "components")]
+    Command,
+    #[cfg(feature = "components")]
+    Primary,
+    #[cfg(feature = "components")]
+    Prompt,
+    Search,
     Slider,
     Segments,
 }
@@ -73,9 +84,14 @@ pub struct Field {
     pub help: String,
     pub disabled: bool,
     pub read_only: bool,
+    #[cfg(feature = "components")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub transient: bool,
     pub control: Control,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub presentation: Option<Presentation>,
+    #[serde(skip_serializing_if = "crate::FieldStyle::is_default")]
+    pub style: crate::FieldStyle,
 }
 
 /// A field starts enabled. Disabled fields cannot receive focus, but read-only
@@ -87,10 +103,13 @@ impl Field {
             label: label.into(),
             control,
             presentation: None,
+            style: crate::FieldStyle::default(),
             group: String::new(),
             help: String::new(),
             disabled: false,
             read_only: false,
+            #[cfg(feature = "components")]
+            transient: false,
         }
     }
     pub fn switch(id: &str, label: &str, value: bool) -> Self {
@@ -112,6 +131,17 @@ impl Field {
         let mut f = Self::choice(id, label, value, options);
         f.presentation = Some(Presentation::Segments);
         f
+    }
+    /// A single choice with a filterable, keyboard-accessible picker.
+    pub fn searchable(
+        id: &str,
+        label: &str,
+        value: &str,
+        options: impl IntoIterator<Item = impl Into<Item>>,
+    ) -> Self {
+        let mut field = Self::choice(id, label, value, options);
+        field.presentation = Some(Presentation::Search);
+        field
     }
     pub fn stepper(id: &str, label: &str, value: i32, min: i32, max: i32, unit: &str) -> Self {
         Self::new(
@@ -147,6 +177,19 @@ impl Field {
             Control::Text {
                 value: value.into(),
                 limit,
+                multiline: false,
+            },
+        )
+    }
+    /// LF-separated text. Values and undo history retain line breaks on every host.
+    pub fn multiline(id: &str, label: &str, value: &str, limit: usize) -> Self {
+        Self::new(
+            id,
+            label,
+            Control::Text {
+                value: value.replace("\r\n", "\n"),
+                limit,
+                multiline: true,
             },
         )
     }
@@ -157,6 +200,18 @@ impl Field {
         self.help = help.into();
         self
     }
+    pub fn style(mut self, style: crate::FieldStyle) -> Self {
+        self.style = style;
+        self
+    }
+    pub fn tone(mut self, tone: crate::Tone) -> Self {
+        self.style.tone = Some(tone);
+        self
+    }
+    pub fn switch_style(mut self, style: crate::SwitchStyle) -> Self {
+        self.style.switch = Some(style);
+        self
+    }
     pub fn group(mut self, group: impl Into<String>) -> Self {
         self.group = group.into();
         self
@@ -165,6 +220,23 @@ impl Field {
         self.disabled = true;
         self
     }
+    /// Keep a navigation value in the current view only. Navigation never
+    /// dirties a document, invalidates an undo/redo step or cancels a task.
+    #[cfg(feature = "components")]
+    pub fn transient(mut self) -> Self {
+        self.transient = true;
+        self
+    }
+    pub fn is_transient(&self) -> bool {
+        #[cfg(feature = "components")]
+        {
+            self.transient
+        }
+        #[cfg(not(feature = "components"))]
+        {
+            false
+        }
+    }
     pub fn read_only(mut self) -> Self {
         self.read_only = true;
         self
@@ -172,7 +244,19 @@ impl Field {
 
     pub(crate) fn validate(&self) -> Result<(), Reject> {
         match (&self.control, self.presentation) {
-            (_, None) | (Control::Choice { .. }, Some(Presentation::Segments)) => {}
+            #[cfg(feature = "components")]
+            (Control::Button, Some(Presentation::Command | Presentation::Primary)) => {}
+            #[cfg(feature = "components")]
+            (
+                Control::Text {
+                    multiline: false, ..
+                },
+                Some(Presentation::Prompt),
+            ) => {}
+            #[cfg(feature = "components")]
+            (Control::Switch { .. }, Some(Presentation::Disclosure)) if self.transient => {}
+            (_, None)
+            | (Control::Choice { .. }, Some(Presentation::Segments | Presentation::Search)) => {}
             (Control::Stepper { min, max, .. }, Some(Presentation::Slider)) if min < max => {}
             _ => return Err(Reject::InvalidField),
         }
@@ -203,6 +287,15 @@ impl Field {
             self.control.validate_value(&value)?;
         }
         Ok(())
+    }
+    pub fn expanded(&self) -> Option<bool> {
+        #[cfg(feature = "components")]
+        if self.presentation == Some(Presentation::Disclosure)
+            && let Control::Switch { value } = self.control
+        {
+            return Some(value);
+        }
+        None
     }
     pub fn actions(&self) -> Vec<Operation> {
         use Operation::*;
@@ -265,6 +358,9 @@ pub enum Operation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Action {
+    /// A private sub-action bound to a widget. Never treated as a saved value.
+    #[cfg(feature = "components")]
+    Command(String),
     Next,
     Previous,
     Focus,
@@ -363,6 +459,11 @@ impl Control {
     }
     pub fn formatted(&self) -> String {
         match self {
+            Self::Text {
+                value,
+                multiline: true,
+                ..
+            } => value.replace('\n', " ↵ "),
             Self::Stepper { value, unit, .. } => format!("{value} {unit}").trim_end().into(),
             _ => self.display().to_owned(),
         }
@@ -393,7 +494,12 @@ impl Control {
                     Err(Reject::InvalidOption)
                 }
             }
-            (Self::Text { limit, .. }, Value::Text(v)) => crate::text::validate(v, *limit),
+            (
+                Self::Text {
+                    limit, multiline, ..
+                },
+                Value::Text(v),
+            ) => crate::text::validate_input(v, *limit, *multiline),
             (Self::Button, _) => Err(Reject::Unsupported),
             _ => Err(Reject::WrongType),
         }

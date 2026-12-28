@@ -15,3 +15,13 @@
 **/xcuserdata/
 **/*.xcuserstate
 **/.idea/
+__pycache__/
+.env
+.env.*
+!.env.example
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+*.pem
+*.pyc

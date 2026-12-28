@@ -3,11 +3,17 @@ import Foundation
 import SwiftUI
 
 private struct Reply: Decodable {
+    struct Screen: Decodable {
+        struct Style: Decodable { let textScale: CGFloat? }
+        let style: Style?
+    }
+    let screen: Screen?
     let api: Int
     let handle: Int64?
     let effect: String?
     let error: String?
-    let screen: Page?
+    let scene: Page?
+    let damage: Damage?
 }
 
 private struct BridgeError: LocalizedError {
@@ -39,20 +45,18 @@ private enum Bridge {
     }
 }
 
-struct Editor {
-    let field: Field
-    var draft: String
-    var error: String?
-}
-
 @MainActor
 final class Session: ObservableObject {
+    private(set) var textScale: CGFloat = 1
     private var handle: Int64?
+    private var metrics: Metrics?
+    private var reduced = false
+    private var now: UInt64 { UInt64(ProcessInfo.processInfo.systemUptime * 1000) }
     @Published private(set) var page: Page?
     @Published private(set) var failure: String?
-    @Published var editor: Editor?
     @Published var jump: String?
-    var presenting: Bool { editor != nil || page?.dialog != nil }
+    var draft = ""
+    var composing = false
 
     init(page name: String, storage: CellWeftStorage) {
         do {
@@ -69,11 +73,11 @@ final class Session: ObservableObject {
                 args["directory"] = base.appendingPathComponent("CellWeft", isDirectory: true).path
             }
             let reply = try Bridge.request("open", args)
-            guard let id = reply.handle, let screen = reply.screen else {
+            guard let id = reply.handle else {
                 throw BridgeError("运行库未返回页面")
             }
             handle = id
-            page = screen
+            textScale = (reply.screen?.style?.textScale ?? 100) / 100
         } catch {
             failure = error.localizedDescription
         }
@@ -85,69 +89,90 @@ final class Session: ObservableObject {
         }
     }
 
-    private func update(_ op: String, _ args: [String: Any]) -> String {
-        do {
-            let reply = try Bridge.request(op, handle: handle, args)
-            guard let next = reply.screen, let effect = reply.effect else {
-                throw BridgeError("界面快照无效")
-            }
-            page = next
-            if effect == "edit", let f = next.form.nodes.first(where: { $0.id == next.form.focus }) {
-                editor = Editor(field: f, draft: f.control.value?.text ?? "")
-            }
-            return effect
-        } catch {
-            failure = error.localizedDescription
-            return "rejected"
-        }
+    func resize(_ next: Metrics) {
+        guard metrics != next else { return }
+        metrics = next
+        render()
     }
 
-    @discardableResult
-    func send(_ op: String, _ data: [String: Any] = [:]) -> String {
-        let palette = op == "pick" && page?.dialog?.kind == "palette"
-        var intent = data
-        intent["op"] = op
-        let effect = update("send", ["intent": intent])
-        if let page, page.dialog == nil,
-           palette || op == "undo" || op == "redo" || (op == "save" && !page.errors.isEmpty) {
-            jump = page.form.focus
-        }
-        return effect
+    func send(_ id: String, version: UInt64? = nil, number: Int? = nil) {
+        guard let page, version == nil || page.version == version else { return }
+        if composing && ["commit", "key:enter", "key:save"].contains(id) { return }
+        var event: [String: Any] = ["id": id, "version": page.version]
+        if id == "search" || page.scope == "edit" { event["text"] = draft }
+        event["number"] = number
+        render(event: event)
     }
 
-    @discardableResult
-    func field(_ f: Field, _ type: String = "activate", _ value: Any? = nil) -> String {
-        var action: [String: Any] = ["type": type]
-        action["value"] = value
-        return send("field", ["id": f.id, "action": action])
-    }
-
-    func tick(_ ticket: Int) {
+    func tick(_ ticket: UInt64) {
         guard page?.task?.ticket == ticket else { return }
-        _ = update("tick", ["ticket": ticket])
+        render(ticket: ticket)
     }
 
-    func back() {
-        if editor != nil { editor = nil }
-        else if page?.dialog != nil { send("back") }
+    func motion(reduced: Bool) {
+        guard self.reduced != reduced else { return }
+        self.reduced = reduced
+        render()
     }
 
-    func commit() {
-        guard let edit = editor else { return }
-        let value: Any
-        if edit.field.control.kind == "stepper" {
-            guard let n = Int32(edit.draft.trimmingCharacters(in: .whitespaces)) else {
-                editor?.error = "请输入整数"
+    func animate(_ current: Page) {
+        guard current === page, !reduced, let metrics, let handle else { return }
+        do {
+            let reply = try Bridge.request("animate", handle: handle, [
+                "metrics": metrics.arguments, "version": current.version, "now_ms": now
+            ])
+            guard let damage = reply.damage, damage.version == current.version else {
+                render()
                 return
             }
-            value = n
-        } else {
-            value = edit.draft
+            let layers = current.layers ?? []
+            for update in damage.layers {
+                guard layers.indices.contains(update.id) else {
+                    render()
+                    return
+                }
+                layers[update.id].ink = update.ink
+            }
+            current.nextMs = damage.nextMs
+        } catch {
+            failure = error.localizedDescription
         }
-        if field(edit.field, "set", value) == "rejected" {
-            editor?.error = page?.notice.text ?? "输入无效"
-        } else {
-            editor = nil
+    }
+
+    private func render(event: [String: Any]? = nil, ticket: UInt64? = nil) {
+        guard let metrics, let handle else { return }
+        do {
+            var args: [String: Any] = [
+                "metrics": metrics.arguments, "now_ms": now, "reduced": reduced
+            ]
+            args["event"] = event
+            args["ticket"] = ticket
+            let result = try Bridge.request("frame", handle: handle, args)
+            guard let next = result.scene, let effect = result.effect else {
+                throw BridgeError("字符界面数据无效")
+            }
+            let old = page
+            let action = event?["id"] as? String ?? ""
+            if old?.scope != next.scope {
+                draft = next.nodes.first { $0.id == "edit" || $0.id == "search" }?.value ?? ""
+                composing = false
+            }
+            page = next
+            let invalidField = !action.isEmpty && next.notice.error &&
+                old?.notice.serial != next.notice.serial && next.nodes.contains { $0.id == next.focus && $0.invalid }
+            if old != nil && (old?.scope != next.scope || old?.page != next.page || action == "back" || action == "key:back") {
+                jump = next.scope == "main" ? (next.focus.isEmpty ? "back" : next.focus) : "title"
+            } else if invalidField || action.hasPrefix("nav:") || (["save", "key:save"].contains(action) && next.notice.error)
+                        || ["undo", "redo", "key:undo", "key:redo", "key:up", "key:down"].contains(action)
+                        || (next.scope == "edit" && effect == "rejected") {
+                jump = next.focus
+            }
+            if UIAccessibility.isVoiceOverRunning, let old,
+               old.notice.serial != next.notice.serial, !next.notice.text.isEmpty {
+                UIAccessibility.post(notification: .announcement, argument: next.notice.text)
+            }
+        } catch {
+            failure = error.localizedDescription
         }
     }
 }

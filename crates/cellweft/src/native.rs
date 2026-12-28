@@ -6,8 +6,9 @@ use crate::{
 };
 use ratatui::crossterm::{
     event::{
-        self, DisableBracketedPaste, DisableMouseCapture, EnableBracketedPaste, EnableMouseCapture,
-        Event, KeyCode, KeyEvent, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
+        self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste,
+        EnableFocusChange, EnableMouseCapture, Event, KeyCode, KeyEvent, KeyEventKind,
+        KeyModifiers, MouseButton, MouseEventKind,
     },
     execute,
 };
@@ -20,12 +21,24 @@ use std::{
 
 use cellweft_host::default_file;
 
+fn dimensions(arg: Option<std::ffi::OsString>) -> io::Result<(u16, u16)> {
+    let size = arg
+        .as_deref()
+        .and_then(|s| s.to_str())
+        .and_then(|s| s.split_once(['x', 'X', '×']))
+        .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+    size.filter(|&(w, h)| w >= 12 && h >= 6)
+        .ok_or_else(|| io::Error::other("请指定列数和行数，例如 160x40，最小 12x6"))
+}
+
 pub fn run(mut s: Session) -> io::Result<()> {
     let mut args = env::args_os().skip(1);
     let mut text = false;
     let mut touch = env::var_os("TERMUX_VERSION").is_some();
     let mut memory = false;
     let mut snapshot = false;
+    let mut inspect = None;
+    let mut sample: Option<u64> = None;
     let mut path = None;
     let mut no_motion = env::var_os("SSH_CONNECTION").is_some() || env::var_os("SSH_TTY").is_some();
     while let Some(arg) = args.next() {
@@ -36,6 +49,19 @@ pub fn run(mut s: Session) -> io::Result<()> {
             Some("--memory") => memory = true,
             Some("--no-motion") => no_motion = true,
             Some("--snapshot") => snapshot = true,
+            Some("--at-ms") if sample.is_none() => {
+                sample = Some(
+                    args.next()
+                        .and_then(|v| v.to_str()?.parse().ok())
+                        .ok_or_else(|| io::Error::other("--at-ms 需要非负整数毫秒值"))?,
+                );
+            }
+            Some("--render" | "--scene") => {
+                if inspect.is_some() {
+                    return Err(io::Error::other("一次只能选择一种布局输出"));
+                }
+                inspect = Some((arg == "--render", dimensions(args.next())?));
+            }
             Some("--state") => {
                 path = Some(PathBuf::from(
                     args.next()
@@ -44,7 +70,7 @@ pub fn run(mut s: Session) -> io::Result<()> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "{} · {}\n--linear / --accessible  逐行读写\n--touch / --no-touch  触摸操作栏和滑动选项\n--no-motion  关闭动画\n--memory  不读写磁盘\n--state PATH  指定状态文件\n--snapshot  打印语义快照后退出\n方向键和 Tab 导航，回车编辑，/ 查找，F6 转线性模式，q 退出。",
+                    "{} · {}\n--linear / --accessible  逐行读写\n--touch / --no-touch  触摸操作栏和滑动选项\n--no-motion  关闭动画\n--memory  不读写磁盘\n--state PATH  指定状态文件\n--snapshot  打印语义快照后退出\n--render 160x40  输出终端首帧\n--scene 160x40  输出窗口布局、绘制和交互区域 JSON\n--at-ms 350  配合 --render 或 --scene 查看指定毫秒时的动画\n方向键和 Tab 导航，PgUp / PgDn 滚动，回车编辑，/ 查找，F6 转线性模式，q 退出。",
                     s.title(),
                     s.brand_name()
                 );
@@ -52,6 +78,9 @@ pub fn run(mut s: Session) -> io::Result<()> {
             }
             _ => return Err(io::Error::other("未知参数，请用 --help 查看用法")),
         }
+    }
+    if sample.is_some() && inspect.is_none() {
+        return Err(io::Error::other("--at-ms 需要配合 --render 或 --scene"));
     }
     if path.is_some() && memory {
         return Err(io::Error::other("--memory 和 --state 互斥"));
@@ -67,6 +96,38 @@ pub fn run(mut s: Session) -> io::Result<()> {
             &mut s,
         )
     };
+    if let Some((render, (cols, rows))) = inspect {
+        if snapshot {
+            return Err(io::Error::other(
+                "--snapshot 不能与 --scene 或 --render 一起使用",
+            ));
+        }
+        let time = crate::surface::FrameTime::at(sample.unwrap_or(0)).reduced(no_motion);
+        if render {
+            print!("{}", crate::grid::preview_at(&s, cols, rows, touch, time)?);
+        } else {
+            use crate::surface::{Metrics, Surface};
+            let metrics = if touch {
+                Metrics::touch(cols, rows)
+            } else {
+                Metrics::pointer(cols, rows)
+            };
+            let mut surface = Surface::default();
+            let scene = if sample.is_some() || no_motion {
+                surface.render_at(
+                    &s,
+                    metrics,
+                    crate::surface::FrameTime::at(0).reduced(no_motion),
+                );
+                surface.render_at(&s, metrics, time)
+            } else {
+                surface.render(&s, metrics, 0)
+            };
+            serde_json::to_writer(io::stdout().lock(), &scene.diagnostic())?;
+            println!();
+        }
+        return Ok(());
+    }
     if snapshot {
         serde_json::to_writer_pretty(io::stdout().lock(), &s.screen(0))?;
         println!();
@@ -85,7 +146,12 @@ pub fn run(mut s: Session) -> io::Result<()> {
 struct Restore;
 impl Drop for Restore {
     fn drop(&mut self) {
-        let _ = execute!(io::stdout(), DisableBracketedPaste, DisableMouseCapture);
+        let _ = execute!(
+            io::stdout(),
+            DisableBracketedPaste,
+            DisableFocusChange,
+            DisableMouseCapture
+        );
         let _ = ratatui::try_restore();
     }
 }
@@ -137,7 +203,15 @@ impl Clipboard {
     }
 }
 
-fn key(event: KeyEvent) -> Option<Key> {
+fn key(event: KeyEvent, editing: bool) -> Option<Key> {
+    // Preserve repeated characters in editors and navigation in lists.
+    // A terminal may omit key kinds; guard when it supplies them.
+    if event.kind == KeyEventKind::Repeat
+        && (event.code == KeyCode::Esc
+            || !editing && matches!(event.code, KeyCode::Char('x' | ' ' | ']') | KeyCode::Enter))
+    {
+        return None;
+    }
     if event.kind == KeyEventKind::Release
         || event
             .modifiers
@@ -152,6 +226,8 @@ fn key(event: KeyEvent) -> Option<Key> {
         KeyCode::Char(c) => Key::Char(c),
         KeyCode::Down => Key::Down,
         KeyCode::Up => Key::Up,
+        KeyCode::PageUp => Key::PageUp,
+        KeyCode::PageDown => Key::PageDown,
         KeyCode::Tab if shift => Key::BackTab,
         KeyCode::Tab => Key::Tab,
         KeyCode::BackTab => Key::BackTab,
@@ -161,6 +237,7 @@ fn key(event: KeyEvent) -> Option<Key> {
         KeyCode::End => Key::Move(Motion::End, shift),
         KeyCode::Backspace => Key::Backspace,
         KeyCode::Delete => Key::Delete,
+        KeyCode::Enter if ctrl => Key::Confirm,
         KeyCode::Enter => Key::Enter,
         KeyCode::Esc => Key::Escape,
         KeyCode::F(1) => Key::F1,
@@ -183,13 +260,12 @@ fn next_event(grid: &mut Grid, touch: bool, wait: Option<Duration>) -> io::Resul
         let event = event::read()?;
         match event {
             Event::Mouse(m) => match m.kind {
-                MouseEventKind::Down(MouseButton::Left) if touch => {
-                    grid.touch_start(m.column, m.row);
+                MouseEventKind::Moved if !touch && grid.hover(m.column, m.row) => {
+                    return Ok(Some(event));
                 }
-                MouseEventKind::Drag(MouseButton::Left) if touch => {
-                    grid.touch_move(m.column, m.row);
+                MouseEventKind::Up(MouseButton::Left) | MouseEventKind::Drag(MouseButton::Left) => {
+                    return Ok(Some(event));
                 }
-                MouseEventKind::Up(MouseButton::Left) if touch => return Ok(Some(event)),
                 MouseEventKind::ScrollUp
                 | MouseEventKind::ScrollDown
                 | MouseEventKind::Down(MouseButton::Left) => return Ok(Some(event)),
@@ -208,7 +284,12 @@ fn next_event(grid: &mut Grid, touch: bool, wait: Option<Duration>) -> io::Resul
 fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) -> io::Result<bool> {
     let _restore = Restore;
     let mut term = ratatui::try_init()?;
-    execute!(io::stdout(), EnableMouseCapture, EnableBracketedPaste)?;
+    execute!(
+        io::stdout(),
+        EnableMouseCapture,
+        EnableFocusChange,
+        EnableBracketedPaste
+    )?;
     let mut grid = if touch {
         Grid::touch()
     } else {
@@ -216,36 +297,27 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) ->
     };
     let mut input = Input::default();
     let mut clipboard = Clipboard::default();
-    let mut phase: usize = 0;
-    let mut animation = Instant::now();
+    let epoch = Instant::now();
     let mut tick = Instant::now();
     loop {
-        let animate = !no_motion
-            && s.preferences().motion
-            && s.preferences().art
-            && s.dialog().is_none()
-            && !input.in_text()
-            && term.size()?.width >= 93
-            && term.size()?.height >= 24
-            && s.animated();
-        if animate && animation.elapsed() >= Duration::from_millis(1000) {
-            phase = phase.wrapping_add(1);
-            animation = Instant::now();
-        }
         if let Some(ticket) = s.progress().map(|p| p.ticket)
             && tick.elapsed() >= Duration::from_millis(90)
         {
             let _ = s.advance(ticket);
             tick = Instant::now();
         }
-        term.draw(|f| grid.draw(f, s, &input, if animate { phase } else { 0 }))?;
-        let wait = if s.progress().is_some() {
-            Some(Duration::from_millis(90).saturating_sub(tick.elapsed()))
-        } else if animate {
-            Some(Duration::from_secs(1).saturating_sub(animation.elapsed()))
-        } else {
-            None
-        };
+        let start = Instant::now();
+        let time =
+            crate::surface::FrameTime::at(epoch.elapsed().as_millis() as u64).reduced(no_motion);
+        term.draw(|f| grid.draw_at(f, s, &input, time))?;
+        // Cap terminal refreshes and wake for the earlier of work and animation.
+        let animation = grid
+            .next_ms()
+            .map(|ms| Duration::from_millis(u64::from(ms.max(34))).saturating_sub(start.elapsed()));
+        let task = s
+            .progress()
+            .map(|_| Duration::from_millis(90).saturating_sub(tick.elapsed()));
+        let wait = animation.into_iter().chain(task).min();
         let Some(event) = next_event(&mut grid, touch, wait)? else {
             continue;
         };
@@ -264,7 +336,9 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) ->
                 }
             }
             Event::Key(k) => {
-                let Some(key) = key(k) else { continue };
+                let Some(key) = key(k, input.in_text()) else {
+                    continue;
+                };
                 match clipboard.translate(key, &input) {
                     Ok(k) => grid.key(s, &mut input, k),
                     Err(e) => {
@@ -275,13 +349,18 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) ->
             }
             Event::Paste(data) => input.key(s, Key::Paste(data)),
             Event::Mouse(m) => match m.kind {
-                MouseEventKind::Up(MouseButton::Left) if touch => {
+                MouseEventKind::Up(MouseButton::Left) => {
                     grid.touch_end(m.column, m.row, s, &mut input)
                 }
                 MouseEventKind::ScrollUp => grid.key(s, &mut input, Key::Up),
                 MouseEventKind::ScrollDown => grid.key(s, &mut input, Key::Down),
                 MouseEventKind::Down(MouseButton::Left) => {
-                    grid.click(grid.generation(), m.column, m.row, s, &mut input)
+                    grid.touch_start(m.column, m.row);
+                    continue;
+                }
+                MouseEventKind::Drag(MouseButton::Left) => {
+                    grid.touch_move(m.column, m.row);
+                    continue;
                 }
                 _ => continue,
             },
@@ -296,5 +375,21 @@ fn terminal(s: &mut Session, store: &mut Store, no_motion: bool, touch: bool) ->
             }
             Err(e) => s.notify(e.message(), true),
         }
+    }
+}
+
+#[cfg(test)]
+mod repeat_guards {
+    use super::*;
+
+    #[test]
+    fn a_repeated_cancel_is_inert_except_during_text_input() {
+        let mut event = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::NONE);
+        assert!(matches!(key(event, false), Some(Key::Char('x'))));
+        event.kind = KeyEventKind::Repeat;
+        assert!(key(event, false).is_none());
+        assert!(matches!(key(event, true), Some(Key::Char('x'))));
+        event.code = KeyCode::Down;
+        assert!(matches!(key(event, false), Some(Key::Down)));
     }
 }

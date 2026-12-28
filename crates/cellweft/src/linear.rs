@@ -1,11 +1,11 @@
 //! Line-oriented host. The terminal stays in cooked mode and output only
 //! appends. No status animation, cursor motion or terminal escape sequences.
-use crate::{Action, Control, DialogKind, Intent, Session, Signal, Value, storage::Store};
+use crate::{Action, Control, DialogKind, Intent, Layout, Session, Signal, Value, storage::Store};
 use std::io::{self, BufRead, Write};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-const HELP: &str = "n 下一项，p 上一项，list 列表，go 标识 跳转，/关键词 查找，+ 增加或开启，- 减少或关闭，t 切换，set 内容 填写，run 执行，空行重读。对话框内输入序号或 run 确认，back 返回。save 保存，discard 放弃，undo 撤销，redo 重做，status 进度，cancel 取消任务，retry 重试，theme 切换主题，art 字符画，motion 动态效果，q 退出，? 帮助。";
+const HELP: &str = "n 下一项，p 上一项，list 列表，go 标识 跳转，/关键词 查找，+ 增加或开启，- 减少或关闭，t 切换，set 内容 填写，run 执行，空行重读。对话框内输入序号或 run 确认，back 收起选项或返回上一页，forward 前进，tasks 任务管理，history 任务记录。save 保存，discard 放弃，undo 撤销，redo 重做，status 进度，cancel 取消当前任务，cancel 加编号取消指定任务，retry 重试，theme 切换主题，art 字符画，motion 动态效果，q 退出，? 帮助。";
 
 fn hint(text: &str) -> &str {
     if text == "Esc" { "back" } else { text }
@@ -34,6 +34,12 @@ pub fn describe(s: &Session) -> String {
         return result;
     }
     let Some(field) = s.form().current() else {
+        if s.layout().is_some() {
+            let mut lines = Vec::new();
+            if list(s, &mut lines).is_ok() && !lines.is_empty() {
+                return String::from_utf8_lossy(&lines).trim_end().to_string();
+            }
+        }
         return "没有可操作项。".into();
     };
     let value = match &field.control {
@@ -41,19 +47,34 @@ pub fn describe(s: &Session) -> String {
         Control::Stepper { min, max, .. } => {
             format!("{}，范围 {min} 到 {max}", field.control.formatted())
         }
-        Control::Text { value, limit } => format!(
+        Control::Text {
+            value,
+            limit,
+            multiline: true,
+        } => format!("多行文本，最多 {limit} 个字符，使用 lines 加 JSON 字符串填写。{value}"),
+        Control::Text { value, limit, .. } => format!(
             "文本，{}，最多 {limit} 个字符",
             if value.is_empty() { "空" } else { value }
         ),
         Control::Choice { .. } => format!("单选，{}，输入 run 展开选项", field.control.formatted()),
         Control::Button => "按钮，输入 run 执行".into(),
     };
+    let value = if let Some(open) = field.expanded() {
+        format!(
+            "按钮，{}，输入 run 切换",
+            if open { "已展开" } else { "已收起" }
+        )
+    } else {
+        value
+    };
+    let value = s
+        .description_of(&field.id)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(value);
+    let (at, total) = s.form().position();
     let mut msg = format!(
         "第 {} 项，共 {} 项。{}，{}。",
-        s.form().focus_index().unwrap() + 1,
-        s.form().fields().len(),
-        field.label,
-        value
+        at, total, field.label, value
     );
     if s.layout().is_some() && !field.group.is_empty() {
         msg.insert_str(0, &format!("{}。", field.group));
@@ -77,14 +98,10 @@ fn list(s: &Session, out: &mut impl Write) -> io::Result<()> {
             writeln!(out, "{}，{}，{}", i + 1, e.label, hint(&e.hint))?;
         }
     } else {
-        let mut group = "";
-        for (i, f) in s.form().fields().iter().enumerate() {
-            if s.layout().is_some() && f.group != group {
-                group = &f.group;
-                if !group.is_empty() {
-                    writeln!(out, "{group}。")?;
-                }
-            }
+        let mut number = 0;
+        let mut field_line = |i: usize, description: Option<String>| {
+            number += 1;
+            let f = &s.form().fields()[i];
             let mode = if f.disabled {
                 "，禁用"
             } else if f.read_only {
@@ -92,15 +109,45 @@ fn list(s: &Session, out: &mut impl Write) -> io::Result<()> {
             } else {
                 ""
             };
-            writeln!(
-                out,
+            format!(
                 "{}，{}，{}，{}{}",
-                i + 1,
+                number,
                 f.id,
                 f.label,
-                f.control.formatted(),
+                description
+                    .filter(|text| !text.is_empty())
+                    .unwrap_or_else(|| match f.expanded() {
+                        Some(true) => "已展开".into(),
+                        Some(false) => "已收起".into(),
+                        None => f.control.formatted(),
+                    }),
                 mode
-            )?;
+            )
+        };
+        if let Some(layout) = s.layout() {
+            let mut result = Ok(());
+            layout.visit_visible(s.form(), &mut |node| {
+                if result.is_err() {
+                    return;
+                }
+                result = match node {
+                    Layout::Field { index } => writeln!(out, "{}", field_line(*index, None)),
+                    Layout::Section { title, level, .. } => {
+                        writeln!(out, "{level} 级标题，{title}。")
+                    }
+                    Layout::Paragraph { paragraph, .. } => writeln!(out, "{}", paragraph.text()),
+                    _ => match s.description(node) {
+                        Some((Some(i), text)) => writeln!(out, "{}", field_line(i, Some(text))),
+                        Some((None, text)) if !text.is_empty() => writeln!(out, "{text}"),
+                        _ => Ok(()),
+                    },
+                };
+            });
+            result?;
+        } else {
+            for index in 0..s.form().fields().len() {
+                writeln!(out, "{}", field_line(index, None))?;
+            }
         }
     }
     Ok(())
@@ -166,12 +213,59 @@ fn command(s: &Session, line: &str) -> Result<Intent, &'static str> {
         "motion" => Intent::Motion,
         "retry" => Intent::Retry,
         "cancel" => Intent::CancelTask,
+        "tasks" => Intent::Tasks,
+        "history" => Intent::TaskHistory,
+        "back" => Intent::Back,
+        "forward" => Intent::Forward,
+        _ if cmd.starts_with("cancel ") => Intent::Cancel {
+            ticket: cmd[7..].trim().parse().map_err(|_| "请输入任务编号")?,
+        },
         _ if cmd.starts_with("go ") => Intent::on(cmd[3..].trim(), Action::Focus),
+        _ if cmd.starts_with("lines ") => {
+            let value: String =
+                serde_json::from_str(cmd[6..].trim()).map_err(|_| "请输入带引号的 JSON 字符串")?;
+            return set(s, &value);
+        }
         _ if cmd == "set" || cmd.starts_with("set ") => {
             return set(s, line.trim_start().strip_prefix("set ").unwrap_or(""));
         }
         _ => return Err("未知操作。输入 ? 查看帮助。"),
     })
+}
+
+fn dispatch_line(s: &mut Session, intent: Intent) -> Result<Signal, cellweft_core::Reject> {
+    if let Intent::Field {
+        id: None,
+        action: Action::Set(value),
+    } = intent
+    {
+        let id = s
+            .form()
+            .focus_id()
+            .ok_or(cellweft_core::Reject::NoFocus)?
+            .to_owned();
+        return s.submit(&id, value);
+    }
+    s.send(intent)
+}
+
+// A validation failure can open a group and move focus on the same page.
+// Keep the field name, value and reason together when describe() already
+// includes the notice. Unrelated notices must still be announced.
+fn field_reads_notice(s: &Session) -> bool {
+    s.notice().error
+        && s.dialog().is_none()
+        && s.form()
+            .focus_id()
+            .and_then(|id| s.errors().get(id))
+            .is_some_and(|error| error == &s.notice().text)
+}
+
+fn reading_position(s: &Session) -> (Option<DialogKind>, Option<usize>) {
+    match s.dialog() {
+        Some(d) => (Some(d.kind), Some(d.index)),
+        None => (None, s.form().focus_index()),
+    }
 }
 
 /// Process a complete line. Returns true for a confirmed exit only.
@@ -183,12 +277,17 @@ pub fn handle(
 ) -> io::Result<bool> {
     let cmd = line.trim();
     let before = s.notice().serial;
+    let position = reading_position(s);
+    let page = s.view_token().clone();
     match cmd {
         "?" | "help" => writeln!(out, "{HELP}")?,
         "list" => list(s, out)?,
         "status" => {
             if let Some(job) = s.progress() {
-                writeln!(out, "{}，进度 {}%。", job.name, job.percent)?
+                writeln!(out, "{}，进度 {}%。", job.name, job.percent)?;
+                for next in s.tasks().skip(1) {
+                    writeln!(out, "排队中，编号 {}，{}。", next.ticket, next.name)?;
+                }
             } else {
                 writeln!(
                     out,
@@ -216,7 +315,7 @@ pub fn handle(
             };
             match action {
                 Err(msg) => writeln!(out, "{msg}")?,
-                Ok(intent) => match s.send(intent) {
+                Ok(intent) => match dispatch_line(s, intent) {
                     Err(e) => writeln!(out, "{e}")?,
                     Ok(Signal::BeginEdit) => writeln!(out, "使用 set 加空格和内容填写当前项。")?,
                     Ok(sig) => {
@@ -224,10 +323,24 @@ pub fn handle(
                             writeln!(out, "已退出。")?;
                             return Ok(true);
                         }
-                        if s.notice().serial != before {
+                        let attached = field_reads_notice(s);
+                        if s.notice().serial != before && !attached {
                             writeln!(out, "{}", s.notice().text)?;
                         }
-                        if s.notice().serial == before || s.dialog().is_some() {
+                        if s.view_token() != &page {
+                            if let Some(text) = lead(s) {
+                                writeln!(out, "{text}")?;
+                            }
+                            if s.can_go_back() {
+                                writeln!(out, "输入 back 返回。")?;
+                            }
+                        }
+                        if s.notice().serial == before
+                            || attached
+                            || reading_position(s) != position
+                            || s.dialog().is_some()
+                            || s.view_token() != &page
+                        {
                             writeln!(out, "{}", describe(s))?;
                         }
                     }
@@ -237,6 +350,59 @@ pub fn handle(
     }
     out.flush()?;
     Ok(false)
+}
+
+// Follow the author's reading order. Speak at most the first meaningful
+// display before the first control. Never replay the start of the page
+// when returning to a later field or an open dialog with F6.
+fn lead(s: &Session) -> Option<String> {
+    if s.dialog().is_some() || s.form().position().0 != 1 {
+        return None;
+    }
+    let mut first = None;
+    let mut before_control = true;
+    s.layout()?.visit_visible(s.form(), &mut |node| {
+        if !before_control || first.is_some() {
+            return;
+        }
+        let text = match node {
+            Layout::Field { .. } => {
+                before_control = false;
+                return;
+            }
+            Layout::Paragraph { paragraph, .. } => paragraph.text().to_owned(),
+            _ => match s.description(node) {
+                Some((None, text)) => text,
+                Some((Some(_), _)) => {
+                    before_control = false;
+                    return;
+                }
+                None => return,
+            },
+        };
+        if !text.trim().is_empty() {
+            first = Some(text);
+        }
+    });
+    first
+}
+
+fn welcome(s: &Session, out: &mut impl Write) -> io::Result<()> {
+    writeln!(out, "{}。线性模式。", s.title())?;
+    if s.notice().serial > 0 && !field_reads_notice(s) {
+        writeln!(out, "{}", s.notice().text)?;
+    }
+    if let Some(summary) = lead(s) {
+        writeln!(out, "{summary}")?;
+    }
+    writeln!(out, "{}", describe(s))?;
+    if let Some(title) = s.panel_title() {
+        writeln!(out, "输入 view 打开“{title}”，输入 back 返回。")?;
+    }
+    writeln!(
+        out,
+        "n 下一项，p 上一项，run 操作，list 读本页，? 查看全部命令，q 退出。"
+    )
 }
 
 pub(crate) fn run(s: &mut Session, store: &mut Store) -> io::Result<()> {
@@ -249,14 +415,7 @@ pub(crate) fn run(s: &mut Session, store: &mut Store) -> io::Result<()> {
         }
     });
     let mut out = io::stdout().lock();
-    writeln!(out, "{}。线性模式。{HELP}", s.title())?;
-    if let Some(title) = s.panel_title() {
-        writeln!(out, "输入 view 打开“{title}”，输入 back 返回。")?;
-    }
-    if s.notice().serial > 0 {
-        writeln!(out, "{}", s.notice().text)?;
-    }
-    writeln!(out, "{}", describe(s))?;
+    welcome(s, &mut out)?;
     out.flush()?;
     let mut tick = Instant::now();
     let interval = Duration::from_millis(90);
@@ -266,11 +425,18 @@ pub(crate) fn run(s: &mut Session, store: &mut Store) -> io::Result<()> {
             let left = interval.saturating_sub(tick.elapsed());
             if left.is_zero() {
                 let serial = s.notice().serial;
+                let position = reading_position(s);
                 let ticket = job.ticket;
                 let _ = s.advance(ticket);
                 tick = Instant::now();
-                if s.notice().serial != serial {
+                let moved = reading_position(s) != position;
+                if s.notice().serial != serial && !(moved && field_reads_notice(s)) {
                     writeln!(out, "{}", s.notice().text)?;
+                }
+                if moved {
+                    writeln!(out, "{}", describe(s))?;
+                }
+                if moved || s.notice().serial != serial {
                     out.flush()?;
                 }
                 continue;
@@ -297,6 +463,121 @@ pub(crate) fn run(s: &mut Session, store: &mut Store) -> io::Result<()> {
 mod tests {
     use super::*;
     use crate::Field;
+
+    #[cfg(feature = "components")]
+    #[test]
+    fn revealed_input_and_error_are_announced_together_once() {
+        use crate::prelude::*;
+        let mut s = Session::page(
+            "test",
+            "范围",
+            stack(blocks![
+                primary("submit", "确认"),
+                disclosure(
+                    "more",
+                    "选项",
+                    Field::stepper("first", "起始章", 7, 1, 64, "")
+                )
+            ]),
+        )
+        .unwrap()
+        .on_form_button(|_, _| Response::invalid("first", "起始章不能大于结束章"));
+        let mut store = Store::default();
+        let mut output = Vec::new();
+        handle(&mut s, &mut store, "run", &mut output).unwrap();
+        assert_eq!(s.form().focus_id(), Some("first"));
+        let mut welcome_output = Vec::new();
+        welcome(&s, &mut welcome_output).unwrap();
+        for transcript in [output, welcome_output] {
+            let line = String::from_utf8(transcript).unwrap();
+            assert!(
+                line.contains("起始章，7，范围 1 到 64。起始章不能大于结束章"),
+                "{line}"
+            );
+            assert_eq!(line.matches("起始章不能大于结束章").count(), 1);
+        }
+    }
+
+    #[cfg(feature = "components")]
+    #[test]
+    fn widget_description_replaces_the_underlying_value_in_both_reading_modes() {
+        use crate::component::{Context, Painter, State, Widget, control};
+        struct Filtered;
+        impl Widget for Filtered {
+            fn draw(&self, _: &Context<'_>, _: &mut Painter<'_>) {}
+            fn describe(&self, _: &Session, _: Option<&Field>, _: &State) -> String {
+                "当前结果".into()
+            }
+        }
+        let field = Field::choice("item", "选择", "a", [("a", "上次选择"), ("b", "当前结果")]);
+        let s = Session::page("test", "列表", control(field, Filtered)).unwrap();
+        let mut output = Vec::new();
+        list(&s, &mut output).unwrap();
+        for line in [String::from_utf8(output).unwrap(), describe(&s)] {
+            assert!(!line.contains("上次选择"), "{line}");
+            assert_eq!(line.matches("当前结果").count(), 1);
+        }
+    }
+    #[test]
+    fn outline_reads_nested_levels_but_never_the_visual_ornaments() {
+        use crate::layout::{lead, note, section};
+        let body = section(
+            "大类",
+            crate::blocks![
+                lead("优先").marker(">>>"),
+                section(
+                    "细节",
+                    crate::blocks![note("仅供参考"), Field::button("go", "开始")]
+                ),
+            ],
+        );
+        let s = Session::page("outline", "层级", body).unwrap();
+        let mut output = Vec::new();
+        list(&s, &mut output).unwrap();
+        let text = String::from_utf8(output).unwrap();
+        let order = [
+            "2 级标题，大类",
+            "优先",
+            "3 级标题，细节",
+            "仅供参考",
+            "开始",
+        ]
+        .map(|item| text.find(item).unwrap());
+        assert!(order.windows(2).all(|p| p[0] < p[1]));
+        assert!(!text.contains(">>>") && !text.contains("//"));
+    }
+
+    #[test]
+    fn opening_uses_reading_order_and_keeps_command_reference_on_demand() {
+        use crate::layout::{paragraph, stack};
+        let mut s = Session::page(
+            "test",
+            "测试",
+            stack(crate::blocks![
+                paragraph("今天有雨"),
+                paragraph("全天气温"),
+                Field::switch("light", "开灯", true),
+                Field::switch("dark", "夜间", false),
+            ]),
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        welcome(&s, &mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.find("今天有雨").unwrap() < text.find("开灯").unwrap());
+        assert!(text.find("开灯").unwrap() < text.find("? 查看全部命令").unwrap());
+        assert!(!text.contains("全天气温") && !text.contains(HELP));
+        let mut out = Vec::new();
+        let mut store = Store::default();
+        handle(&mut s, &mut store, "?", &mut out).unwrap();
+        assert!(String::from_utf8(out).unwrap().contains(HELP));
+        s.send(Action::Next).unwrap();
+        assert!(lead(&s).is_none());
+        s.send(Action::Previous).unwrap();
+        s.send(Intent::Palette).unwrap();
+        assert!(lead(&s).is_none());
+    }
+
     #[test]
     fn panel_separates_user_text_from_linear_instructions() {
         let mut s = Session::new("test", "测试", vec![])

@@ -11,7 +11,9 @@
 //! Use [run] in a binary to attach the platform host. Lower level integrations
 //! can use [Session::send], [Session::screen] and the [grid] adapter directly.
 #![forbid(unsafe_code)]
+pub use cellweft_core::grid as surface;
 pub use cellweft_core::*;
+#[cfg(not(target_arch = "wasm32"))]
 pub use cellweft_ratatui as grid;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod linear;
@@ -21,6 +23,17 @@ mod native;
 pub use cellweft_host::storage;
 #[cfg(target_arch = "wasm32")]
 mod web;
+
+/// The version-matched grid painter and styles for a custom browser host.
+/// Serve these bytes as an ES module and a stylesheet. The embedding app
+/// owns transport, event validation, focus and accessible control bindings.
+#[cfg(not(target_arch = "wasm32"))]
+pub mod web_assets {
+    /// Browser measurements, glyph painting and semantic target reconciliation.
+    pub const GRID_JS: &str = include_str!("../../../web/grid.js");
+    /// Layout and focus styles shared with the bundled WebAssembly host.
+    pub const STYLES_CSS: &str = include_str!("../../../web/styles.css");
+}
 
 pub fn run(session: Session) -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(target_arch = "wasm32"))]

@@ -1,0 +1,37 @@
+[package]
+name = "shelf-check"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+publish = false
+license = "Apache-2.0"
+repository = "https://github.com/zhongbai2333/CellWeft"
+
+default-run = "shelf-check"
+
+[workspace]
+resolver = "3"
+
+[[bin]]
+name = "shelf-check"
+path = "src/main.rs"
+required-features = ["terminal"]
+
+[[bin]]
+name = "shelf-check-desktop"
+path = "src/desktop.rs"
+required-features = ["desktop"]
+
+[features]
+default = ["terminal"]
+terminal = ["dep:cellweft"]
+desktop = ["dep:cellweft-egui"]
+
+[dependencies]
+cellweft-core = { path = "../../../crates/core", features = ["components"] }
+cellweft = { path = "../../../crates/cellweft", default-features = false, optional = true }
+cellweft-egui = { path = "../../../native/desktop", optional = true }
+
+[profile.release]
+lto = "thin"
+strip = true

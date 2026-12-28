@@ -1,14 +1,17 @@
-//! Native egui host. Sessions and storage are identical to the mobile hosts.
-//! Use [run] for a window, or keep a [Desktop] and call [Desktop::show] in
-//! an existing eframe application.
+//! egui is a window, input and accessibility adapter for the shared character
+//! document. Application code never needs an egui version of a field.
 #![forbid(unsafe_code)]
-mod cards;
-mod dialogs;
+mod paint;
 mod style;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+use cellweft_core::grid::Metrics;
 
-use cellweft_core::{Action, Control, DialogKind, Intent, Session, Value};
+use cellweft_core::{
+    Intent, Session,
+    grid::{Event, Scene},
+};
 pub use cellweft_host::default_file;
 use cellweft_host::{Effect, Host};
 pub use eframe::egui;
@@ -16,121 +19,43 @@ use egui::{Context, Key, Modifiers, ViewportCommand};
 use std::{path::PathBuf, time::Duration};
 pub use style::install_system_font;
 
-struct Edit {
-    id: String,
-    title: String,
-    text: String,
-    hint: String,
-    numeric: bool,
-    error: Option<String>,
-    focus: bool,
-}
-
-impl Edit {
-    fn current(session: &Session) -> Option<Self> {
-        let field = session.form().current()?;
-        let (text, hint, numeric) = match &field.control {
-            Control::Stepper {
-                value,
-                min,
-                max,
-                unit,
-            } => (value.to_string(), format!("{min} – {max} {unit}"), true),
-            Control::Text { value, limit } => {
-                (value.clone(), format!("最多 {limit} 个字符"), false)
-            }
-            _ => return None,
-        };
-        Some(Self {
-            id: field.id.clone(),
-            title: field.label.clone(),
-            text,
-            hint,
-            numeric,
-            error: None,
-            focus: true,
-        })
-    }
-}
-
-/// Ephemeral input belongs to this adapter. Persisted values and business
-/// rules only exist once, in Host. No event loop thread is needed for timers.
+/// Window-local state. Only the draft and IME live outside the Rust model.
 pub struct Desktop {
     host: Host,
-    edit: Option<Edit>,
-    slider: Option<(String, i32)>,
+    input: paint::Local,
     theme: Option<(usize, bool)>,
     scheduled: Option<(u32, f64)>,
-    focus_palette: bool,
-    reveal: Option<String>,
     exit: bool,
+    touch: Option<bool>,
+    reduced_motion: bool,
 }
 
 impl Desktop {
     pub fn new(session: Session, file: Option<PathBuf>) -> Self {
         Self {
             host: Host::open(session, file),
-            edit: None,
-            slider: None,
+            input: paint::Local::default(),
             theme: None,
             scheduled: None,
-            focus_palette: false,
-            reveal: None,
             exit: false,
+            touch: None,
+            reduced_motion: false,
         }
     }
-
     pub fn session(&self) -> &Session {
         self.host.session()
     }
 
-    fn send(&mut self, intent: Intent) {
-        let palette = self
-            .session()
-            .dialog()
-            .is_some_and(|d| d.kind == DialogKind::Palette);
-        let save = matches!(intent, Intent::Save);
-        let jump = matches!(intent, Intent::Undo | Intent::Redo)
-            || matches!(intent, Intent::Pick { .. }) && palette;
-        match self.host.send(intent) {
-            Effect::Edit => self.edit = Edit::current(self.host.session()),
-            Effect::Exit => self.exit = true,
-            _ => {}
-        }
-        self.focus_palette = !palette
-            && self
-                .session()
-                .dialog()
-                .is_some_and(|d| d.kind == DialogKind::Palette);
-        if (jump || save && !self.session().errors().is_empty())
-            && self.session().dialog().is_none()
-        {
-            self.reveal = self.session().form().focus_id().map(str::to_owned);
-        }
+    /// Apply a temporary host preference, e.g. a system accessibility setting.
+    /// It never changes the save file. Pass false to follow the page again.
+    pub fn set_reduced_motion(&mut self, reduced: bool) {
+        self.reduced_motion = reduced;
     }
 
-    fn submit(&mut self) {
-        let Some(edit) = self.edit.as_mut() else {
-            return;
-        };
-        let value = if edit.numeric {
-            match edit.text.trim().parse() {
-                Ok(n) => Value::Number(n),
-                Err(_) => {
-                    edit.error = Some("请输入整数".to_owned());
-                    edit.focus = true;
-                    return;
-                }
-            }
-        } else {
-            Value::Text(edit.text.clone())
-        };
-        if self.host.send(Intent::on(&edit.id, Action::Set(value))) == Effect::Rejected {
-            edit.error = Some(self.host.session().notice().text.clone());
-            edit.focus = true;
-        } else {
-            self.edit = None;
-        }
+    /// Override automatic pointer detection, including for touch kiosks.
+    pub fn with_touch(mut self, touch: bool) -> Self {
+        self.touch = Some(touch);
+        self
     }
 
     fn tick(&mut self, ctx: &Context, now: f64) {
@@ -149,86 +74,251 @@ impl Desktop {
             deadline
         };
         self.scheduled = Some((ticket, next));
-        ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.0)));
+        ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.)));
     }
 
-    /// Paint one frame. Returns true once a close request has been confirmed.
-    /// An embedding application remains in control of its viewport lifetime.
+    /// Paint the current session. A true return asks the owner to close this window.
     pub fn show(&mut self, ctx: &Context) -> bool {
         let now = ctx.input(|i| i.time);
         self.tick(ctx, now);
-        let p = self.host.session().preferences();
-        let theme = (p.theme, p.motion);
+        let prefs = self.session().preferences();
+        let motion = prefs.motion && !self.reduced_motion;
+        let theme = (prefs.theme, motion);
         if self.theme != Some(theme) {
-            style::apply(ctx, self.session().theme(), p.motion);
+            style::apply(ctx, self.session().theme(), motion);
             self.theme = Some(theme);
         }
-        let modal = self.edit.is_some() || self.session().dialog().is_some();
-        let command = if !modal { shortcut(ctx) } else { None };
-        let frame = if self.session().animated() && p.motion && p.art {
-            ctx.request_repaint_after(Duration::from_millis(450));
-            (now * 2.) as usize
-        } else {
-            0
-        };
-        let screen = self.host.session().screen(frame);
-        let clicked = cards::draw(
-            ctx,
-            &screen,
-            &mut self.slider,
-            self.reveal.take().as_deref(),
-            modal,
-        );
-        if let Some(edit) = self.edit.as_mut() {
-            match dialogs::editor(ctx, edit, screen.theme) {
-                dialogs::Answer::Apply => self.submit(),
-                dialogs::Answer::Cancel => self.edit = None,
-                dialogs::Answer::None => return self.exit,
-            }
-        } else if let Some(dialog) = screen.dialog {
-            let focus = std::mem::take(&mut self.focus_palette);
-            if let Some(intent) = dialogs::dialog(ctx, dialog, screen.theme, focus) {
-                self.send(intent);
-            } else {
-                return self.exit;
-            }
-        } else if let Some(intent) = command.or(clicked) {
-            self.send(intent);
-        } else {
-            return self.exit;
+        let touch = self
+            .touch
+            .unwrap_or_else(|| ctx.input(|i| i.has_touch_screen()));
+        let unit = paint::GridUnit::new(self.session().appearance().text_scale, touch);
+        let metrics = unit.metrics(ctx.screen_rect(), touch);
+        let time =
+            cellweft_core::grid::FrameTime::at((now * 1000.) as u64).reduced(self.reduced_motion);
+        let view = self.session().view_token().clone();
+        let scene = self.host.render_at(metrics, time);
+        if let Some(delay) = scene.next_ms
+            && !ctx.input(|i| i.viewport().minimized.unwrap_or(false))
+        {
+            ctx.request_repaint_after(Duration::from_millis(delay.into()));
         }
-        ctx.request_repaint();
+        let (scope, version) = (scene.scope, scene.version);
+        let presented_job = scene.task.as_ref().map(|job| job.ticket);
+        let (mut commands, activation_first) = shortcuts(ctx, scene, &mut self.input);
+        let response = paint::draw(ctx, scene, &mut self.input, unit);
+        if let Some(action) = response {
+            if activation_first {
+                commands.insert(0, action);
+            } else if commands.is_empty() || action.id == "key:enter" {
+                commands.push(action);
+            }
+        }
+        // TextEdit can deliver the final characters together with Enter. Apply
+        // that filter before moving or accepting a result from the same frame.
+        if scope == "palette"
+            && !self.input.composing
+            && commands
+                .first()
+                .is_some_and(|e| matches!(e.id.as_str(), "key:up" | "key:down" | "key:enter"))
+            && scene
+                .region("search")
+                .is_some_and(|n| n.value != self.input.draft)
+        {
+            let mut filter = Event::new(version, "search");
+            filter.text = Some(self.input.draft.clone());
+            commands.insert(0, filter);
+        }
+        for (index, mut event) in commands.into_iter().enumerate() {
+            if index != 0 {
+                // Repeated navigation has no coordinates. Rebind each key to
+                // the new selection, never to a dialog the user hasn't seen.
+                if self.session().view_token() != &view {
+                    break;
+                }
+                let next = self.host.render_at(metrics, time);
+                if next.scope != scope
+                    || matches!(event.id.as_str(), "stop" | "key:stop")
+                        && next.task.as_ref().map(|job| job.ticket) != presented_job
+                {
+                    break;
+                }
+                event.version = next.version;
+            }
+            if scope == "edit" {
+                event.text = Some(self.input.draft.clone());
+            }
+            let reveal = matches!(event.id.as_str(), "back" | "key:back")
+                || event.id.starts_with("nav:")
+                || matches!(
+                    event.id.as_str(),
+                    "key:up"
+                        | "key:down"
+                        | "key:left"
+                        | "key:right"
+                        | "key:undo"
+                        | "key:redo"
+                        | "undo"
+                        | "redo"
+                );
+            let prior_notice = self.session().notice().serial;
+            let result = self.host.event(event);
+            self.exit |= result == Effect::Exit;
+            self.input.reveal |= reveal
+                || (prior_notice != self.session().notice().serial
+                    && self.session().notice().error
+                    && !self.session().errors().is_empty())
+                || result == Effect::Rejected;
+            ctx.request_repaint();
+            if self.exit || result == Effect::Rejected {
+                break;
+            }
+        }
         self.exit
     }
 }
 
-fn shortcut(ctx: &Context) -> Option<Intent> {
+fn shortcuts(ctx: &Context, scene: &Scene, local: &mut paint::Local) -> (Vec<Event>, bool) {
     ctx.input_mut(|i| {
-        let mut redo = Modifiers::COMMAND;
-        redo.shift = true;
-        for (mods, key, action) in [
-            (redo, Key::Z, Intent::Redo),
-            (Modifiers::COMMAND, Key::S, Intent::Save),
-            (Modifiers::COMMAND, Key::Z, Intent::Undo),
-            (Modifiers::COMMAND, Key::Y, Intent::Redo),
-            (Modifiers::COMMAND, Key::K, Intent::Palette),
-            (Modifiers::NONE, Key::Slash, Intent::Palette),
-            (Modifiers::NONE, Key::F1, Intent::Help),
-            (Modifiers::NONE, Key::F2, Intent::CycleTheme),
-        ] {
-            if i.consume_key(mods, key) {
-                return Some(action);
+        let mut composition = local.composing;
+        for e in &i.events {
+            if let egui::Event::Ime(ime) = e {
+                local.composing = matches!(ime,egui::ImeEvent::Preedit(s) if !s.is_empty());
+                composition |= local.composing || matches!(ime, egui::ImeEvent::Commit(_));
             }
         }
-        None
+        let mut commands = Vec::new();
+        let mut activation_first = false;
+        // consume_key removes every occurrence of a key, including repeats,
+        // and loses the ordering of different keys in the same window frame.
+        i.events.retain(|event| {
+            // A click or Enter before Ctrl+S must take effect before saving.
+            // A later click must never be rebound to a different grid.
+            if matches!(
+                event,
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: false,
+                    ..
+                } | egui::Event::Key {
+                    key: Key::Enter | Key::Space,
+                    pressed: true,
+                    ..
+                }
+            ) {
+                activation_first = commands.is_empty();
+            }
+            let egui::Event::Key {
+                key,
+                modifiers,
+                pressed: true,
+                repeat,
+                ..
+            } = event
+            else {
+                return true;
+            };
+            if composition {
+                // The key that selects an IME candidate must not also submit
+                // the surrounding editor or move focus to another field.
+                return !matches!(key, Key::Enter | Key::Escape);
+            }
+            if matches!(key, Key::Enter | Key::Space)
+                && modifiers.matches_logically(Modifiers::NONE)
+                && !matches!(scene.scope, "edit" | "palette")
+            {
+                // Do not let a held key activate an action revealed underneath
+                // it. On a route change egui still has the previous widget's
+                // focus until this pass finishes. Use the model's selection.
+                if *repeat
+                    && (scene.scope != "main"
+                        || scene
+                            .region(&scene.focus)
+                            .is_some_and(|n| n.role == "button"))
+                {
+                    return false;
+                }
+                if local.reveal || local.scope != scene.scope || local.page != scene.page {
+                    let target = if scene.scope == "main"
+                        && !scene.focus.starts_with("field:")
+                        && scene
+                            .region(&scene.focus)
+                            .is_some_and(|n| n.intent.is_some() && !n.disabled)
+                    {
+                        &scene.focus
+                    } else {
+                        "key:enter"
+                    };
+                    commands.push(Event::new(scene.version, target));
+                    return false;
+                }
+            }
+            if let Some(id) = shortcut(scene, *key, *modifiers) {
+                if *repeat && matches!(id, "key:stop" | "key:back" | "key:forward") {
+                    return false;
+                }
+                commands.push(Event::new(scene.version, id));
+                return false;
+            }
+            true
+        });
+        (commands, activation_first)
     })
+}
+
+fn shortcut(scene: &Scene, key: Key, mods: Modifiers) -> Option<&'static str> {
+    let scope = scene.scope;
+    if mods.matches_logically(Modifiers::ALT) {
+        return match key {
+            Key::ArrowLeft if scope != "main" || scene.can_back => Some("key:back"),
+            Key::ArrowRight if scope == "main" && scene.can_forward => Some("key:forward"),
+            _ => None,
+        };
+    }
+    if (scope != "main" || scene.can_back)
+        && key == Key::Escape
+        && mods.matches_logically(Modifiers::NONE)
+    {
+        return Some("key:back");
+    }
+    if mods.matches_logically(Modifiers::COMMAND) {
+        return match (scope, key) {
+            ("main" | "edit", Key::S) => Some("key:save"),
+            ("edit", Key::Enter) => Some("key:enter"),
+            ("main", Key::Z) if mods.shift => Some("key:redo"),
+            ("main", Key::Z) => Some("key:undo"),
+            ("main", Key::Y) => Some("key:redo"),
+            ("main", Key::K) => Some("key:find"),
+            ("main", Key::R) => Some("key:discard"),
+            _ => None,
+        };
+    }
+    if !mods.matches_logically(Modifiers::NONE) || matches!(scope, "edit" | "panel" | "help") {
+        return None;
+    }
+    match key {
+        Key::ArrowDown => Some("key:down"),
+        Key::ArrowUp => Some("key:up"),
+        _ if scope != "main" => None,
+        Key::Slash if mods.shift => Some("key:help"),
+        Key::Slash => Some("key:find"),
+        Key::F1 => Some("key:help"),
+        Key::F2 => Some("key:theme"),
+        Key::V => Some("key:preview"),
+        Key::X if scene.task.is_some() => Some("key:stop"),
+        Key::J if scene.can_manage_tasks => Some("key:tasks"),
+        Key::ArrowLeft | Key::Minus => Some("key:left"),
+        Key::ArrowRight | Key::Plus => Some("key:right"),
+        _ => None,
+    }
 }
 
 impl eframe::App for Desktop {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         if !self.exit && ctx.input(|i| i.viewport().close_requested()) {
-            if self.edit.is_none() && self.session().dialog().is_none() {
-                self.send(Intent::Quit);
+            if self.input.scope == "edit" || self.session().dialog().is_some() {
+                self.input.reveal = true;
+            } else {
+                self.exit = self.host.send(Intent::Quit) == Effect::Exit;
             }
             if !self.exit {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -239,7 +329,6 @@ impl eframe::App for Desktop {
         }
     }
 }
-
 /// Run a standalone native window. Pass None for a volatile session.
 pub fn run(session: Session, file: Option<PathBuf>) -> eframe::Result {
     run_with_app_id(session, file, "dev.cellweft.desktop")
@@ -248,25 +337,43 @@ pub fn run(session: Session, file: Option<PathBuf>) -> eframe::Result {
 /// Run a packaged application with its own stable desktop identity.
 /// Use the same identifier as the application bundle and Wayland desktop file.
 pub fn run_with_app_id(session: Session, file: Option<PathBuf>, app_id: &str) -> eframe::Result {
-    let title = format!("{} · {}", session.title(), session.brand_name());
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_app_id(app_id)
-            .with_inner_size([980., 750.])
-            .with_min_inner_size([380., 390.])
-            .with_icon(style::icon()),
-        ..Default::default()
-    };
-    eframe::run_native(
-        &title,
-        options,
-        Box::new(move |cc| {
-            if install_system_font(&cc.egui_ctx).is_none() {
-                eprintln!(
-                    "CellWeft: set CELLWEFT_FONT to a local Chinese .ttf, .otf or .ttc file."
-                );
-            }
-            Ok(Box::new(Desktop::new(session, file)))
-        }),
-    )
+    Desktop::new(session, file).launch(app_id)
+}
+
+impl Desktop {
+    /// Open this configured host as a standalone window.
+    pub fn launch(self, app_id: &str) -> eframe::Result {
+        let session = self.session();
+        let title = format!("{} · {}", session.title(), session.brand_name());
+        let size = match session.page_layout() {
+            cellweft_core::PageLayout::Workspace(_) => [1368., 840.],
+            cellweft_core::PageLayout::Centered { max_width } => [
+                (f32::from(max_width)
+                    * paint::GridUnit::new(session.appearance().text_scale, false).cell)
+                    .clamp(380., 1080.),
+                780.,
+            ],
+            _ => [1080., 780.],
+        };
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_app_id(app_id)
+                .with_inner_size(size)
+                .with_min_inner_size([380., 390.])
+                .with_icon(style::icon()),
+            ..Default::default()
+        };
+        eframe::run_native(
+            &title,
+            options,
+            Box::new(move |cc| {
+                if install_system_font(&cc.egui_ctx).is_none() {
+                    eprintln!(
+                        "CellWeft: set CELLWEFT_FONT to a local Chinese .ttf, .otf or .ttc file."
+                    );
+                }
+                Ok(Box::new(self))
+            }),
+        )
+    }
 }

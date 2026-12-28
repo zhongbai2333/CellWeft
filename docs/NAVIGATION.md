@@ -1,0 +1,129 @@
+# 页面导航、状态恢复与后台任务
+
+用户想找一本书时，首页只需要接收书名或书号。命中多本时再让用户选书，命中一本时直接核对详情。修改章节和格式通常比下载全书少用，可以收在详情页里。启动工作后，用户可以返回检索，进度留在页脚。这是[独立样板](../integration/downloader/README.md)的选择。持续监看的仪表盘仍然可以用单页、多栏和常驻控件。
+
+## 从一份能运行的代码开始
+
+在仓库根目录运行下列命令，目录名可以更换。模板只启用 `components`，无需引入图表、动画、整套示例或新的运行时依赖。
+
+```sh
+python3 scripts/new-app.py target/my-journal --id journal --template flow
+cd target/my-journal
+./cw terminal --memory
+```
+
+打开“查看昨夜记录”，按需展开“导出选项”，启动模拟导出后返回日志。任务栏显示进度，结束后才出现“导出记录”。同一工程也能执行 `./cw desktop`、`./cw web`、`./cw android` 和 `./cw ios`。环境配置见[各平台构建](PLATFORMS.md)。模板会将[页面源码](../examples/catalog/src/flow.rs)复制到项目中，后续可以独立编辑。
+
+下面的完整示例可以放在生成工程的 `examples/lookup.rs`，执行 `cargo run --example lookup -- --memory`。确认输入会打开核对页。只有在核对页按下生成按钮才会启动任务。
+
+```rust
+use cellweft_core::prelude::*;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let home = Page::new("home", "查询", stack(blocks![
+        prompt("query", "输入书名", "", 64).transient(),
+        primary("find", "查找"),
+        show_if(|s| s.has_task_center() && s.progress().is_none(),
+            command("history", "最近记录", Intent::Tasks)),
+    ])).return_focus("query");
+
+    let detail = Page::new("review", "核对", stack(blocks![
+        live_primary("run", |s| format!("生成《{}》", s.form().text("query").unwrap())),
+        disclosure("advanced", "生成选项",
+            Field::switch("cover", "附带封面", true)),
+        command("home-link", "继续查找", Intent::Home),
+    ])).focus("run").layout(centered(60));
+
+    let app = Session::pages("lookup", [home, detail])?
+        .chrome(Chrome::minimal())
+        .submit_with("query", "find")?
+        .task_limits(4, 8)
+        .try_on_form_button(|id, form| {
+            let book = form.text("query").unwrap().trim().to_owned();
+            if book.is_empty() {
+                return Ok(Response::invalid("query", "请先输入书名"));
+            }
+            if id == "find" {
+                return Ok(Response::push("review"));
+            }
+            let cover = form.flag("cover") == Some(true);
+            let mut percent = 0;
+            let title = format!("《{book}》{}", if cover { "含封面" } else { "" });
+            Ok(Response::Background(Background::new(title, move || {
+                percent += 2;
+                if percent == 100 {
+                    Update::Done("已完成模拟生成".into())
+                } else {
+                    Update::Progress(percent)
+                }
+            }).key(book)))
+        });
+    cellweft::run(app)
+}
+```
+
+## 页面和返回
+
+`Session::pages` 把第一个 `Page` 作为首页。页面 ID 唯一，所有页面的字段 ID 也要全局唯一。初始化会检查静态链接、目标焦点和重复标识。`Session::page` 与 `Session::new` 仍适合没有导航栈的界面。
+
+| 用户意图 | 写法 | 如何返回 |
+|---|---|---|
+| 打开子页 | `link("open", "详情", "detail")` 或 `Intent::push("detail")` | 回到来源页和原控件 |
+| 先检查数据再进入 | 按钮回调返回 `Response::push("detail")` 或 `Err(说明)` | 检查失败留在原处 |
+| 略过中间步骤 | `Intent::replace("detail")` 或 `Response::replace("detail")` | 原栈顶不留在路径中 |
+| 回到起点 | `Intent::Home` | 保留草稿，清掉前进分支 |
+| 后退或前进 | `Intent::Back` 或 `Intent::Forward` | 前进只恢复曾经到达的页面，不再执行提交动作 |
+
+每个已注册页面只保留一份状态。再次进入路径中的上级页面会退回该位置。使用 `session.page_id()`、`session.path()`、`session.can_go_back()`、`session.can_go_forward()` 查询当前位置。新的跳转、编辑业务字段或恢复书签会清除前进记录。
+
+后退先取消当前输入或退出最上层对话框。在页面内，若焦点位于已展开的分组标题或内容上，会先收起最内层分组。再后退才离开页面。焦点移到无关控件后，返回不会逐个关闭远处的折叠组。首页后退不会触发提交或退出。终端另有 `q`，有脏数据或任务时需要确认。Android 在没有可返回内容时请求退出，有未保存修改或未完成任务时先确认。桌面关闭窗口也会检查。网页尝试在有草稿、正在编辑或任务进行中时提示离开，是否显示由浏览器决定。
+
+`Page::focus` 指定首次进入时的首选控件。默认返回时恢复离开前的字段，`Page::return_focus` 可以固定返回目标，例如回到检索框。若原目标已不可见，退到可用控件。每个宿主根据自己的视口滚动到目标，窗口变宽、字号改变后不要求像素位置完全相同。
+
+页面之间可以共享 [外边距、内边距和留白规则](LAYOUT.md#页面间距和对齐)。根据内容空间选择分栏，尽量不要在高度刚好跨过软键盘的临界值时突然更改整页的行距。
+
+## 按需出现的内容
+
+- `disclosure` 自动提供展开状态、可点击标题和键盘入口。收起时保留子字段值，标题本身不参与保存和撤销。常用设置应直接露出。
+- `show_if` 根据已确认的表单、当前页或任务状态显示内容。`live_label`、`live_button`、`live_primary` 保留字段 ID，动态更新可读名称。条件和标签函数只读取状态。非活动页不会执行这些回调，收起组内的隐藏字段也不会刷新标签。外部缓存变化后调用 `refresh_view()`，无需重建会话。
+- 未显示的字段不进入当前页的移动顺序、命令面板、热区或读屏树。隐藏不会删除持久值，也不替代业务校验或权限控制。
+- 保存报错与撤销会尝试打开目标页和折叠组。`when` 依赖的字段若标了 `.transient()`，框架可以调整它来显示目标，例如切换临时页签。若条件取决于用户的查询或筛选，且必须保留原值，用 `show_if` 表达。框架不会改写持久字段或绕过 `show_if`。
+- 回调返回 `Response::invalid("from", "起始章不能大于结束章")` 会打开目标页和折叠组、聚焦并标记该字段。若业务条件仍隐藏目标，只显示说明。下一次修改数据会清除本次提交错误，避免用户修正结束章后仍看到过时的起始章错误。
+- `prompt` 适合一行主输入。`submit_with` 只在明确确认该输入时调用同页按钮。普通 `Action::Set`、改焦点和恢复草稿不会触发提交。窄屏会折行显示完整提示，填写长链接后仍保留相同的控件高度。空间允许时编辑器原位展开，其他场合使用独立编辑层。
+- `Chrome::default()` 保留完整工具栏。`Chrome::minimal()` 保留页头、返回、错误和任务栏，关闭普通状态、工具栏、元数据与提示。`Chrome::bare()` 允许完全接管。用 `Page::chrome` 覆盖单页，`Page::layout` 覆盖布局。关掉页头时可用 `section(...).as_title()` 提供一级标题。自绘页面需要为返回、错误和任务操作提供同等可见且可读的入口。
+
+精简界面在出错字段旁显示提示。窗口宿主把这行提示作为可读的错误区域，页面底部不会重复同一句话。若错误没有对应的可见字段，仍显示独立提示。终端有裁切范围，会保留固定提示行。
+
+## 保存与恢复
+
+| 状态 | 生命周期 |
+|---|---|
+| 已确认的表单和各页焦点、展开状态 | 同一会话内跨页保留 |
+| 未确认的输入法缓冲、滚动位置 | 由宿主管理。取消输入不修改表单，跨进程不保证恢复 |
+| `Document` | 现有保存协议。仅含持久字段、偏好、应用标识和版本 |
+| `Bookmark` | 可选的路径、各页焦点 ID 和已展开的分组 ID。由应用选择保存位置与时机 |
+| 任务、记录、临时查询、选择、前进分支 | 不写进上述两份数据。重新载入文档会清理会话临时状态 |
+
+调用 `session.bookmark()` 取得可序列化的书签。重新打开时，先恢复文档与必要的业务上下文，再调用 `session.restore_bookmark(&state)`，或者把 `Intent::resume(state)` 交给 `Host::send`。在弹窗中恢复会被拒绝。应用、版本、路径、字段归属或折叠 ID 错误时不会部分修改页面。可以丢弃失效书签，回到首页。
+
+书签只记录标识。避免用姓名、令牌、查询文本作标识。若详情依赖临时查询或缓存，恢复前由应用验证资源仍然存在，否则回到可重新检索的页面。样板使用四本固定书来验证不同草稿互不影响。真实书库宜复用详情页，按书号在业务层保存草稿，避免为每本书注册一个常驻页面。
+
+## 后台工作
+
+`Response::task` 适合和当前可保存草稿绑定的计算。编辑持久字段会使原结果失效。`Response::background` 或 `Response::Background(Background::new(...))` 创建独立计划。点击时复制输入，后续跳页、编辑或撤销不改变该计划。
+
+1. `task_limits(未完成上限, 最近记录数)` 默认分别为 8 和 8。上限包括执行中任务，范围为 1 到 256，记录可设为 0 到 256。`Background::key` 拒绝相同键重复排队。容量已满、键重复或与草稿任务冲突时返回 `Reject::Busy`。
+2. 每次只推进队首，等待项的闭包不会提前执行。每步只做短计算或非阻塞轮询，返回单调的 `Update::Progress`、`Done` 或 `Failed`。耗时工作交给应用工作线程或已有异步运行时。可以在第一次推进时启动工作，取消时通过 `on_cancel` 通知工作线程。
+3. `session.tasks()` 先给出运行项，再给出等待项。`queued()` 仅统计等待项，`pending(key)` 查询未完成项。`task_records()` 最新在前。`Intent::Tasks`、`Intent::InspectTask { ticket }`、`Intent::TaskHistory` 和 `Intent::Cancel { ticket }` 可以接入自定义命令。选中任务先看详情，默认操作保留任务。取消一项不影响其他项。确认退出或放弃时，界面会说明正在运行和等待的任务数。若队列在确认期间变化，焦点回到安全选项。
+4. 自建宿主可用 `session.enqueue(plan)` 或 `host.enqueue(plan)` 获得 `TaskToken`。等待项可以取消，只有运行项可以上报。跨会话用令牌，更新缓存前验证 `token.is_current(session)`，再调用 `token.report` 或 `host.report`。接受的计划在取消、重载或会话销毁时至多调用一次取消回调。正常完成和明确失败不调用取消回调。
+5. 后台进度不会覆盖正在纠正的表单错误。失败原因保留在有界记录里。独立计划不会拿当前输入自动重试旧工作，业务需要重试时应保留原计划，重新确认后再提交。敏感任务可关闭记录，并避免将秘密写进任务名、错误消息和日志。
+
+这里的“后台”指会话仍运行时可以离开当前页面。系统挂起应用、浏览器冻结标签、进程终止后的续传或系统通知，需要业务端持久任务服务。框架不会替应用申请系统权限或自动重启外部工作。
+
+## 宿主约定
+
+终端用 `Esc`、`]`、`j`、`x` 返回、前进、管理任务、取消运行项。浏览器、桌面及报告重复键类型的终端会拦截持续按下的取消键。传统终端可能将按住按键报告为多次独立按下，管理队列时可按 `j` 查看并明确选择某一项。线性模式支持 `back`、`forward`、`tasks`、`history`、`cancel 编号`。桌面支持键盘与鼠标。手机使用可见的返回控件、原生系统返回或无障碍退出手势。见[人工验收](ACCESSIBILITY.md)。
+
+独立 Web 页可在 `<body data-navigation="history">` 上启用前进与后退，打包时也可以设置 `CELLWEFT_WEB_NAVIGATION=history`。浏览器记录只存当前文档标识和深度。只有已进入子页时才接管本页历史，在首页仍可离开网站。刷新不会恢复业务数据。内嵌页面和已有路由的宿主可以保持默认，使用自己的返回入口。
+
+自建渲染器读取 `Scene.page`、`page_depth`、`can_back`、`can_forward`、`queued`、`can_manage_tasks` 和节点的 `expanded`。切换页面要取消旧的指针手势、清理已失效的编辑器，再将焦点送到当前场景指定的目标。任务进度单独播报，不要每帧抢焦点。迁移旧宿主时，也要更新对 `Intent`、`Response`、`DialogKind`、`Toolbar` 的穷举匹配。

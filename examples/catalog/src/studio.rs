@@ -1,5 +1,5 @@
-//! One composable page for all renderers. No toolkit, device or screen-size checks.
-use cellweft_core::{Art, Errors, Field, Response, Session, Update, Value, Values, layout::*};
+//! One composable page for all renderers. Breakpoints use available character cells.
+use cellweft_core::prelude::*;
 
 fn body() -> Block {
     section(
@@ -39,16 +39,56 @@ fn scheme() -> Block {
         "方案管理",
         [
             Field::text("name", "方案名称", "海边来信", 32).help("为这套排版起个名字。"),
-            Field::switch("toc", "生成正文目录", true),
-            Field::button("check", "检查版式").help("检查字号及方案名称，支持取消和重试。"),
+            Field::switch("toc", "生成正文目录", true)
+                .switch_style(SwitchStyle::labels("< 收录 >", "< 跳过 >")),
+            Field::button("check", "检查版式")
+                .tone(Tone::Positive)
+                .help("检查字号及方案名称，支持取消和重试。"),
         ],
     )
 }
 
 pub fn studio() -> Session {
-    let page = stack([columns([body(), heading()]), scheme()]);
-    Session::page("studio", "排版工作台", page)
+    let page = stack([grid(2, 36, [body(), heading()]), scheme()]);
+    Composition::workbench(page)
+        .build("studio", "排版工作台")
         .expect("valid studio page")
+        .brand("Folio")
+        .hierarchy(Hierarchy {
+            section: Some(TextStyle {
+                tone: Tone::Foreground,
+                marker: "##",
+                bold: true,
+                ..TextStyle::default()
+            }),
+            ..Hierarchy::quiet()
+        })
+        .cues(Cues {
+            action: Tone::Foreground,
+            ..Cues::default()
+        })
+        .field_cues("size", Cues::default())
+        .toolbar(Toolbar::Full)
+        .with_layout(workspace().navigation(24).preview(38, 42))
+        .responsive(|view, page| {
+            if view.cols < 48 {
+                // Keep the first character for the title on very narrow screens.
+                page.hierarchy.section = Some(TextStyle {
+                    bold: true,
+                    rule: true,
+                    ..TextStyle::default()
+                });
+            }
+            if view.cols >= 120 && view.rows >= 32 {
+                page.style.density = Density::Comfortable;
+                page.style.row_gap = u16::from(view.rows >= 36);
+                page.style.column_gap = 3;
+            }
+            if view.cols >= 200 {
+                page.style.margin = Some(5);
+                page.style.column_gap = 4;
+            }
+        })
         .subtitle("编辑正文和章节标题，预览并保存本地方案。")
         .artwork(Art {
             frames: &[r"    .       .        *
@@ -56,7 +96,7 @@ pub fn studio() -> Session {
  /  ~~~  |  ~~~  \
 '--------^--------'"],
         })
-        .panel("样式预览", preview)
+        .rich_panel("样式预览", preview)
         .validate_with(validate)
         .on_button(|_, values| {
             let errors = validate(values);
@@ -96,7 +136,7 @@ const SAMPLE: &[&str] = &[
     "风把海盐吹进信封，也把雨声带到窗前。",
 ];
 
-fn preview(v: &Values) -> String {
+fn preview(v: &Values) -> Vec<Paragraph> {
     let (
         Value::Number(indent),
         Value::Number(body),
@@ -116,10 +156,10 @@ fn preview(v: &Values) -> String {
         unreachable!()
     };
     let space = "　".repeat(*indent as usize);
-    let offset = match align.as_str() {
-        "left" => "",
-        "right" => "　　　　　　　　",
-        _ => "　　　　",
+    let alignment = match align.as_str() {
+        "left" => Align::Start,
+        "right" => Align::End,
+        _ => Align::Center,
     };
     let font = match font.as_str() {
         "kai" => "楷体",
@@ -136,8 +176,24 @@ fn preview(v: &Values) -> String {
     } else {
         "无目录"
     };
-    format!(
-        "{name} · {font} {body} px · 标题 {title} px {weight} · {toc}\n\n{offset}第一章　潮汐\n\n{space}{}\n\n{space}{}\n\n纯文本示意，留白按全角字宽估算。",
-        SAMPLE[0], SAMPLE[1]
-    )
+    let heading = paragraph("第一章　潮汐").align(alignment).measure(68);
+    let heading = if v["bold"] == Value::Flag(true) {
+        heading.bold()
+    } else {
+        heading
+    };
+    vec![
+        lead(format!("{name}  /  {toc}")).tone(Tone::Positive),
+        paragraph(format!("{font} {body} px   标题 {title} px {weight}")).tone(Tone::Muted),
+        paragraph(""),
+        heading,
+        paragraph(""),
+        paragraph(format!("{space}{}", SAMPLE[0])).measure(68),
+        paragraph(""),
+        paragraph(format!("{space}{}", SAMPLE[1])).measure(68),
+        paragraph(""),
+        paragraph(format!("{space}船上的人向岸边挥了挥手。他看见邮局的窗子还亮着，那封迟到了两年的信，终于能在天黑前送到。")).measure(68),
+        paragraph(""),
+        note("字体和字号以参数标注。"),
+    ]
 }

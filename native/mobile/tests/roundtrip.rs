@@ -156,3 +156,216 @@ fn validation_and_stale_work_use_the_same_session() {
     );
     request(json!({"op":"close","handle":h}));
 }
+
+fn frame(h: &Value, cols: u16, event: Value) -> Value {
+    request(json!({
+        "op":"frame","handle":h,"metrics":{"cols":cols,"rows":32,"min_w":6,"min_h":2},
+        "event":event
+    }))
+}
+
+fn hit(page: &Value, id: &str, text: Option<&str>) -> Value {
+    json!({"version":page["scene"]["version"],"id":id,"text":text})
+}
+
+fn node<'a>(page: &'a Value, id: &str) -> &'a Value {
+    page["scene"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|n| n["id"] == id)
+        .unwrap()
+}
+
+#[test]
+fn frames_hold_one_scope_and_reject_stale_and_resized_touches() {
+    let h = &request(json!({"op":"open","app":"studio"}))["handle"];
+    let start = frame(h, 42, Value::Null);
+    assert_eq!(start["scene"]["scope"], "main");
+    assert_eq!(node(&start, "field:bold")["checked"], true);
+    assert_eq!(node(&start, "field:indent")["value"], "2 em");
+    assert!(start["screen"].is_null());
+    assert!(start["scene"]["ink"].as_array().unwrap().len() > 20);
+    for target in start["scene"]["nodes"].as_array().unwrap() {
+        assert!(target.get("intent").is_none());
+    }
+    let press = hit(&start, "inc:indent", None);
+    let wide = frame(h, 116, press.clone());
+    assert_eq!(wide["effect"], "rejected");
+    assert_eq!(node(&wide, "field:indent")["value"], "2 em");
+    assert_eq!(frame(h, 116, press)["effect"], "rejected");
+    let editor = frame(h, 116, hit(&wide, "field:size", None));
+    assert_eq!(editor["effect"], "edit");
+    assert_eq!(node(&editor, "edit")["role"], "number");
+    assert!(
+        editor["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| n["id"] != "save")
+    );
+    let bad = frame(h, 116, hit(&editor, "commit", Some("999")));
+    assert_eq!(bad["effect"], "rejected");
+    assert_eq!(node(&bad, "edit")["invalid"], true);
+    let portrait = frame(h, 27, Value::Null);
+    let saved = frame(h, 27, hit(&portrait, "commit", Some("22")));
+    assert_eq!(node(&saved, "field:size")["value"], "22 px");
+    let editor = frame(h, 27, hit(&saved, "field:name", None));
+    let title = "初夏 e\u{301} 🌅";
+    let main = frame(h, 27, hit(&editor, "key:enter", Some(title)));
+    assert_eq!(node(&main, "field:name")["value"], title);
+    request(json!({"op":"close","handle":h}));
+}
+
+#[test]
+fn frame_ticks_do_not_steal_input_or_double_apply_an_action() {
+    let h = &request(json!({"op":"open","app":"studio"}))["handle"];
+    let metrics = json!({"cols":42,"rows":32,"min_w":6,"min_h":2});
+    let first = frame(h, 42, Value::Null);
+    let running = frame(h, 42, hit(&first, "field:check", None));
+    let ticket = &running["scene"]["task"]["ticket"];
+    assert!(ticket.is_number());
+    let cancel = hit(&running, "stop", None);
+    let bad =
+        request(json!({"op":"frame","handle":h,"metrics":metrics,"ticket":ticket,"event":cancel}));
+    assert!(bad["error"].is_string());
+    let tick = request(json!({"op":"frame","handle":h,"metrics":metrics,"ticket":ticket}));
+    assert_eq!(running["scene"]["version"], tick["scene"]["version"]);
+    let stopped = frame(h, 42, cancel);
+    assert!(stopped["scene"]["task"].is_null());
+    assert_eq!(stopped["effect"], "updated");
+    let inc = hit(&stopped, "inc:indent", None);
+    assert_eq!(frame(h, 42, inc.clone())["effect"], "updated");
+    let repeated = frame(h, 42, inc);
+    assert_eq!(repeated["effect"], "rejected");
+    assert_eq!(node(&repeated, "field:indent")["value"], "3 em");
+    request(json!({"op":"close","handle":h}));
+}
+
+#[test]
+fn wide_tablets_keep_full_coordinates_and_live_content_over_the_abi() {
+    let opened = request(json!({"op":"open","app":"studio"}));
+    assert_eq!(opened["screen"]["page_layout"]["kind"], "workspace");
+    assert_eq!(opened["screen"]["style"]["text_scale"], 100);
+    let h = &opened["handle"];
+    let wide = frame(h, 265, Value::Null);
+    assert_eq!(wide["scene"]["cols"], 265);
+    assert!(node(&wide, "preview:open")["x"].as_u64().unwrap() > 230);
+    let selected = frame(h, 265, hit(&wide, "nav:title_size", None));
+    assert_eq!(selected["effect"], "updated");
+    assert_eq!(selected["scene"]["focus"], "field:title_size");
+    let edited = frame(h, 265, hit(&selected, "inc:size", None));
+    assert!(
+        node(&edited, "preview:body")["label"]
+            .as_str()
+            .unwrap()
+            .contains("19 px")
+    );
+    let narrow = frame(h, 40, hit(&edited, "preview:open", None));
+    assert_eq!(narrow["effect"], "rejected");
+    assert!(narrow["scene"]["panes"]["preview"].is_null());
+    assert_eq!(node(&narrow, "field:size")["value"], "19 px");
+    let modal = frame(h, 40, hit(&narrow, "preview", None));
+    assert!(
+        node(&modal, "description")["label"]
+            .as_str()
+            .unwrap()
+            .contains("19 px")
+    );
+    request(json!({"op":"close","handle":h}));
+}
+
+#[test]
+fn visual_refresh_does_not_resend_the_ui_or_accept_stale_frames() {
+    let opened = request(json!({"op":"open","app":"gallery"}));
+    let h = &opened["handle"];
+    let size = json!({"cols":44,"rows":32,"min_w":6,"min_h":2});
+    let render = |ms: u64, reduced: bool, event: Value| {
+        request(json!({
+            "op":"frame","handle":h,"metrics":size,"now_ms":ms,"reduced":reduced,"event":event
+        }))
+    };
+    let initial = render(100, false, Value::Null);
+    let v = &initial["scene"]["version"];
+    assert!(v.is_number());
+    assert_eq!(initial["scene"]["next_ms"], 120);
+    let refresh = |ms: u64| {
+        request(json!({"op":"animate","handle":h,"metrics":size,
+        "version":v, "now_ms":ms}))
+    };
+    let idle = refresh(210);
+    assert_eq!(idle["damage"]["layers"], json!([]));
+    assert_eq!(idle["damage"]["next_ms"], 10);
+    let patch = refresh(220);
+    assert_eq!(patch["damage"]["version"], *v);
+    assert_eq!(patch["damage"]["layers"].as_array().unwrap().len(), 1);
+    assert!(patch.get("scene").is_none() && patch.get("screen").is_none());
+    assert!(patch.to_string().len() * 4 < initial.to_string().len());
+    let off = render(230, false, hit(&initial, "field:sweep", None));
+    assert_eq!(node(&off, "field:sweep")["checked"], false);
+    assert!(off["scene"]["next_ms"].is_null());
+    assert!(refresh(250)["damage"].is_null());
+    let reduced = render(300, true, hit(&off, "field:sweep", None));
+    assert!(reduced["scene"]["next_ms"].is_null());
+    let main = render(350, false, hit(&reduced, "widget:view:log", None));
+    assert!(main["scene"]["next_ms"].is_null());
+    assert!(!main["scene"]["dirty"].as_bool().unwrap());
+    let editor = render(400, false, hit(&main, "field:notes", None));
+    assert_eq!(node(&editor, "edit")["role"], "textarea");
+    let text = "港口 🌙\n\n  第二行";
+    let saved = render(
+        500,
+        false,
+        json!({"version":editor["scene"]["version"],"id":"commit","text":text}),
+    );
+    assert_eq!(saved["scene"]["scope"], "main");
+    assert!(saved["scene"]["dirty"].as_bool().unwrap());
+    assert_eq!(
+        render(510, false, hit(&saved, "field:notes", None))["scene"]["scope"],
+        "edit"
+    );
+    let reopened = render(520, false, Value::Null);
+    assert_eq!(node(&reopened, "edit")["value"], text);
+    request(json!({"op":"close","handle":h}));
+}
+
+#[test]
+fn heading_levels_and_readings_survive_reflow_across_the_mobile_abi() {
+    for name in ["monitor", "adjust"] {
+        let h = &request(json!({"op":"open","app":name}))["handle"];
+        let mut previous = None;
+        for cols in [36, 188, 18, 76, 36] {
+            let view = frame(h, cols, Value::Null);
+            let nodes = view["scene"]["nodes"].as_array().unwrap();
+            let headings: Vec<_> = nodes
+                .iter()
+                .filter(|n| n["role"] == "heading")
+                .map(|n| (n["id"].clone(), n["label"].clone(), n["level"].clone()))
+                .collect();
+            assert_eq!(headings[0].2, 1);
+            if name == "monitor" {
+                assert_eq!(node(&view, "section:1")["label"], "信号设置");
+                assert_eq!(node(&view, "section:1")["level"], 3);
+            }
+            if let Some(old) = &previous {
+                assert_eq!(&headings, old);
+            }
+            previous = Some(headings);
+            assert_eq!(view["scene"]["focus"], "field:power");
+            assert_eq!(
+                nodes.iter().position(|n| n["role"] == "read").unwrap()
+                    < nodes.iter().position(|n| n["id"] == "inc:power").unwrap(),
+                name == "monitor"
+            );
+            assert!(
+                nodes
+                    .iter()
+                    .all(|n| n["role"] == "heading" || n.get("level").is_none())
+            );
+        }
+        let view = frame(h, 36, Value::Null);
+        let updated = frame(h, 36, hit(&view, "inc:power", None));
+        assert_eq!(node(&updated, "field:power")["value"], "77 %");
+        request(json!({"op":"close","handle":h}));
+    }
+}

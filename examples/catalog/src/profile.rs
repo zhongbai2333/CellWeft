@@ -1,4 +1,4 @@
-use cellweft_core::{Art, Errors, Field, Response, Session, Update, Value, Values};
+use cellweft_core::prelude::*;
 
 fn validate(v: &Values) -> Errors {
     let mut errors = Errors::new();
@@ -14,16 +14,16 @@ fn validate(v: &Values) -> Errors {
 }
 
 pub fn profile() -> Session {
-    Session::new(
-        "profile",
-        "个人资料",
-        vec![
-            Field::text("name", "显示名称", "", 30)
-                .help("可以使用中文和表情。")
-                .group("基本资料"),
-            Field::text("alias", "用户名", "", 20)
-                .help("3 到 20 位英文字母、数字或下划线。")
-                .group("基本资料"),
+    let identity = section(
+        "基本资料",
+        [
+            Field::text("name", "显示名称", "", 30).help("可以使用中文和表情。"),
+            Field::text("alias", "用户名", "", 20).help("3 到 20 位英文字母、数字或下划线。"),
+        ],
+    );
+    let preferences = section(
+        "偏好",
+        [
             Field::choice(
                 "locale",
                 "语言",
@@ -34,25 +34,43 @@ pub fn profile() -> Session {
                     ("en", "English"),
                 ],
             )
-            .group("偏好")
             .help("保存为资料偏好。示例界面保持简体中文。"),
-            Field::switch("news", "接收简报", false)
-                .group("偏好")
-                .help("仅演示保存偏好，不发送任何消息。"),
+            Field::switch("news", "接收简报", false).help("仅演示保存偏好，不发送任何消息。"),
+        ],
+    );
+    let account = section(
+        "账户",
+        [
             Field::text("source", "存储范围", "本地", 12)
                 .read_only()
-                .group("账户")
                 .help("资料仅保留在当前设备上。"),
             Field::button("sync", "云端同步")
                 .disabled()
-                .group("账户")
                 .help("此离线示例不提供同步。"),
             Field::button("check", "检查用户名")
-                .group("账户")
                 .help("对照内置的保留名称列表。输入 guest 可体验失败和重试。"),
         ],
-    )
-    .unwrap()
+    );
+    // A single reading column keeps labels close to their values. The
+    // preview stays available from the toolbar, even on a phone.
+    let form = stack([identity, preferences, account]);
+    let style = Style::default()
+        .gap(3, 1)
+        .symbols(Symbols {
+            section: "",
+            ..Symbols::default()
+        })
+        .heading(Tone::Positive)
+        .text_scale(110);
+    Composition::form(form).build("profile", "个人资料")
+    .expect("valid profile layout")
+    .style(style)
+    .responsive(|view, page| {
+        if view.cols >= 82 && view.rows >= 34 && !view.touch_mode() {
+            page.style.density = Density::Comfortable;
+            page.style.row_gap = 1;
+        }
+    })
     .subtitle("离线创建一份个人资料。所有检查在本机完成。")
     .panel("资料摘要", |v| {
         let text = |key: &str| match &v[key] {

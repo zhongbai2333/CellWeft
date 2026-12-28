@@ -11,7 +11,7 @@ import dev.cellweft.ui.CellWeftScreen
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val page = intent.getStringExtra("page")?.takeIf { it in setOf("studio", "profile", "settings") } ?: "studio"
+        val page = intent.getStringExtra("page")?.takeIf { it in setOf("studio", "profile", "settings", "gallery", "monitor", "adjust", "flow") } ?: "gallery"
         enableEdgeToEdge()
         setContent {
             CellWeftScreen(page, onExit = { finish() }, onBackgroundChanged = { light ->

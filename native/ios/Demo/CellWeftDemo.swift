@@ -19,7 +19,7 @@ struct CellWeftDemo: App {
             let selected = args.firstIndex(of: "--page").flatMap { index in
                 args.indices.contains(index + 1) ? args[index + 1] : nil
             }
-            CellWeftView(page: selected ?? "studio", storage: storage)
+            CellWeftView(page: selected ?? "gallery", storage: storage)
         }
     }
 }

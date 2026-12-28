@@ -1,0 +1,25 @@
+// ./gradlew -I ../../scripts/android-licenses.gradle :app:checkRuntimeLicenses
+// Inspect the resolved Android release graph without altering the application.
+gradle.beforeProject { p ->
+    if (p.path == ':app') {
+        p.tasks.register('checkRuntimeLicenses') {
+            doLast {
+                def root = p.rootProject.projectDir.parentFile.parentFile
+                def inventory = new File(root, 'docs/ANDROID-DEPENDENCIES.md')
+                def reviewed = inventory.readLines('UTF-8').findResults { line ->
+                    def match = line =~ /^\| \[`([^`]+)`\]\(https:/
+                    match.find() ? match.group(1) : null
+                }.toSet()
+                def resolved = p.configurations.releaseRuntimeClasspath
+                    .incoming.resolutionResult.allComponents.findResults { c ->
+                        c.id instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier ?
+                            c.id.displayName : null
+                    }.toSet()
+                if (!reviewed || reviewed != resolved) {
+                    throw new GradleException("Review new POMs: ${resolved - reviewed}\nRemove obsolete entries: ${reviewed - resolved}")
+                }
+                println "Checked ${resolved.size()} external components against ${inventory.name}"
+            }
+        }
+    }
+}

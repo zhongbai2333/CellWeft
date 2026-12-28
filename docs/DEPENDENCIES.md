@@ -2,32 +2,24 @@
 
 本页由 `python3 scripts/dependencies.py` 读取工作区锁文件生成。使用 `--check` 检查漂移。
 保留依赖作者填写的许可表达式。清单涵盖可选功能、各目标平台和开发工具，具体产物按构建目标裁剪。
-CellWeft 自身的许可证待项目所有者决定。公开分发前还需要核对所选许可和随包声明。
+CellWeft 自有代码采用 [Apache-2.0](../LICENSE)。上游代码和资源保留其原有条款。参阅[上游依赖和分发](LICENSING.md)。
 
-## Rust 依赖（149 项）
+## Rust 依赖（127 项）
 
 | 包 | 版本 | 声明的许可 |
 |---|---|---|
-| [adler2](https://crates.io/crates/adler2/2.0.1) | 2.0.1 | `0BSD OR MIT OR Apache-2.0` |
 | [allocator-api2](https://crates.io/crates/allocator-api2/0.2.22) | 0.2.22 | `MIT OR Apache-2.0` |
 | [approx](https://crates.io/crates/approx/0.5.1) | 0.5.1 | `Apache-2.0` |
 | [arboard](https://crates.io/crates/arboard/3.7.0) | 3.7.0 | `MIT OR Apache-2.0` |
 | [autocfg](https://crates.io/crates/autocfg/1.5.2) | 1.5.2 | `Apache-2.0 OR MIT` |
-| [beamterm-core](https://crates.io/crates/beamterm-core/1.0.0) | 1.0.0 | `MIT` |
-| [beamterm-data](https://crates.io/crates/beamterm-data/1.0.0) | 1.0.0 | `MIT` |
-| [beamterm-renderer](https://crates.io/crates/beamterm-renderer/1.0.0) | 1.0.0 | `MIT` |
-| [beamterm-unicode](https://crates.io/crates/beamterm-unicode/1.0.0) | 1.0.0 | `MIT` |
 | [bitflags](https://crates.io/crates/bitflags/2.13.2) | 2.13.2 | `MIT OR Apache-2.0` |
-| [bitvec](https://crates.io/crates/bitvec/1.1.1) | 1.1.1 | `MIT` |
 | [bumpalo](https://crates.io/crates/bumpalo/3.20.4) | 3.20.4 | `MIT OR Apache-2.0` |
 | [by_address](https://crates.io/crates/by_address/1.2.1) | 1.2.1 | `MIT OR Apache-2.0` |
 | [castaway](https://crates.io/crates/castaway/0.2.4) | 0.2.4 | `MIT` |
 | [cfg-if](https://crates.io/crates/cfg-if/1.0.5) | 1.0.5 | `MIT OR Apache-2.0` |
 | [clipboard-win](https://crates.io/crates/clipboard-win/5.5.1) | 5.5.1 | `BSL-1.0` |
 | [compact_str](https://crates.io/crates/compact_str/0.9.1) | 0.9.1 | `MIT` |
-| [console_error_panic_hook](https://crates.io/crates/console_error_panic_hook/0.1.7) | 0.1.7 | `Apache-2.0/MIT` |
 | [convert_case](https://crates.io/crates/convert_case/0.10.0) | 0.10.0 | `MIT` |
-| [critical-section](https://crates.io/crates/critical-section/1.2.0) | 1.2.0 | `MIT OR Apache-2.0` |
 | [crossterm](https://crates.io/crates/crossterm/0.29.0) | 0.29.0 | `MIT` |
 | [crossterm_winapi](https://crates.io/crates/crossterm_winapi/0.9.1) | 0.9.1 | `MIT` |
 | [darling](https://crates.io/crates/darling/0.24.1) | 0.24.1 | `MIT` |
@@ -44,14 +36,11 @@ CellWeft 自身的许可证待项目所有者决定。公开分发前还需要�
 | [error-code](https://crates.io/crates/error-code/3.4.0) | 3.4.0 | `BSL-1.0` |
 | [fastrand](https://crates.io/crates/fastrand/2.5.0) | 2.5.0 | `Apache-2.0 OR MIT` |
 | [foldhash](https://crates.io/crates/foldhash/0.2.0) | 0.2.0 | `Zlib` |
-| [funty](https://crates.io/crates/funty/2.0.0) | 2.0.0 | `MIT` |
 | [futures-core](https://crates.io/crates/futures-core/0.3.34) | 0.3.34 | `MIT OR Apache-2.0` |
 | [futures-task](https://crates.io/crates/futures-task/0.3.34) | 0.3.34 | `MIT OR Apache-2.0` |
 | [futures-util](https://crates.io/crates/futures-util/0.3.34) | 0.3.34 | `MIT OR Apache-2.0` |
 | [gethostname](https://crates.io/crates/gethostname/1.1.0) | 1.1.0 | `Apache-2.0` |
 | [getrandom](https://crates.io/crates/getrandom/0.4.4) | 0.4.4 | `MIT OR Apache-2.0` |
-| [glow](https://crates.io/crates/glow/0.17.0) | 0.17.0 | `MIT OR Apache-2.0 OR Zlib` |
-| [hashbrown](https://crates.io/crates/hashbrown/0.16.1) | 0.16.1 | `MIT OR Apache-2.0` |
 | [hashbrown](https://crates.io/crates/hashbrown/0.17.2) | 0.17.2 | `MIT OR Apache-2.0` |
 | [heck](https://crates.io/crates/heck/0.5.0) | 0.5.0 | `MIT OR Apache-2.0` |
 | [ident_case](https://crates.io/crates/ident_case/1.0.1) | 1.0.1 | `MIT/Apache-2.0` |
@@ -68,10 +57,8 @@ CellWeft 自身的许可证待项目所有者决定。公开分发前还需要�
 | [litrs](https://crates.io/crates/litrs/1.1.0) | 1.1.0 | `MIT OR Apache-2.0` |
 | [lock_api](https://crates.io/crates/lock_api/0.4.14) | 0.4.14 | `MIT OR Apache-2.0` |
 | [log](https://crates.io/crates/log/0.4.35) | 0.4.35 | `MIT OR Apache-2.0` |
-| [lru](https://crates.io/crates/lru/0.16.4) | 0.16.4 | `MIT` |
 | [lru](https://crates.io/crates/lru/0.18.5) | 0.18.5 | `MIT` |
 | [memchr](https://crates.io/crates/memchr/2.8.4) | 2.8.4 | `Unlicense OR MIT` |
-| [miniz_oxide](https://crates.io/crates/miniz_oxide/0.9.1) | 0.9.1 | `MIT OR Zlib OR Apache-2.0` |
 | [mio](https://crates.io/crates/mio/1.2.6) | 1.2.6 | `MIT` |
 | [num-conv](https://crates.io/crates/num-conv/0.2.2) | 0.2.2 | `MIT OR Apache-2.0` |
 | [num-traits](https://crates.io/crates/num-traits/0.2.19) | 0.2.19 | `MIT OR Apache-2.0` |
@@ -96,15 +83,11 @@ CellWeft 自身的许可证待项目所有者决定。公开分发前还需要�
 | [proc-macro2](https://crates.io/crates/proc-macro2/1.0.111) | 1.0.111 | `MIT OR Apache-2.0` |
 | [quote](https://crates.io/crates/quote/1.0.47) | 1.0.47 | `MIT OR Apache-2.0` |
 | [r-efi](https://crates.io/crates/r-efi/7.2.0) | 7.2.0 | `MIT OR Apache-2.0 OR LGPL-2.1-or-later` |
-| [radium](https://crates.io/crates/radium/0.7.0) | 0.7.0 | `MIT` |
 | [ratatui](https://crates.io/crates/ratatui/0.30.2) | 0.30.2 | `MIT` |
 | [ratatui-core](https://crates.io/crates/ratatui-core/0.1.2) | 0.1.2 | `MIT` |
 | [ratatui-crossterm](https://crates.io/crates/ratatui-crossterm/0.1.2) | 0.1.2 | `MIT` |
 | [ratatui-widgets](https://crates.io/crates/ratatui-widgets/0.3.2) | 0.3.2 | `MIT` |
-| [ratzilla](https://crates.io/crates/ratzilla/0.3.1) | 0.3.1 | `MIT OR Apache-2.0` |
 | [redox_syscall](https://crates.io/crates/redox_syscall/0.5.18) | 0.5.18 | `MIT` |
-| [rustc-hash](https://crates.io/crates/rustc-hash/2.1.5) | 2.1.5 | `Apache-2.0 OR MIT` |
-| [rustc-std-workspace-core](https://crates.io/crates/rustc-std-workspace-core/1.0.1) | 1.0.1 | `MIT/Apache-2.0` |
 | [rustc_version](https://crates.io/crates/rustc_version/0.4.1) | 0.4.1 | `MIT OR Apache-2.0` |
 | [rustix](https://crates.io/crates/rustix/1.1.7) | 1.1.7 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` |
 | [rustversion](https://crates.io/crates/rustversion/1.0.23) | 1.0.23 | `MIT OR Apache-2.0` |
@@ -119,7 +102,6 @@ CellWeft 自身的许可证待项目所有者决定。公开分发前还需要�
 | [signal-hook-mio](https://crates.io/crates/signal-hook-mio/0.2.5) | 0.2.5 | `MIT OR Apache-2.0` |
 | [signal-hook-registry](https://crates.io/crates/signal-hook-registry/1.4.9) | 1.4.9 | `MIT OR Apache-2.0` |
 | [slab](https://crates.io/crates/slab/0.4.12) | 0.4.12 | `MIT` |
-| [slotmap](https://crates.io/crates/slotmap/1.1.1) | 1.1.1 | `Zlib` |
 | [smallvec](https://crates.io/crates/smallvec/1.16.7) | 1.16.7 | `MIT OR Apache-2.0` |
 | [static_assertions](https://crates.io/crates/static_assertions/1.1.0) | 1.1.0 | `MIT OR Apache-2.0` |
 | [strsim](https://crates.io/crates/strsim/0.11.1) | 0.11.1 | `MIT` |
@@ -127,7 +109,6 @@ CellWeft 自身的许可证待项目所有者决定。公开分发前还需要�
 | [strum_macros](https://crates.io/crates/strum_macros/0.28.0) | 0.28.0 | `MIT` |
 | [syn](https://crates.io/crates/syn/2.0.119) | 2.0.119 | `MIT OR Apache-2.0` |
 | [syn](https://crates.io/crates/syn/3.0.10) | 3.0.10 | `MIT OR Apache-2.0` |
-| [tap](https://crates.io/crates/tap/1.0.1) | 1.0.1 | `MIT` |
 | [tempfile](https://crates.io/crates/tempfile/3.27.0) | 3.27.0 | `MIT OR Apache-2.0` |
 | [thiserror](https://crates.io/crates/thiserror/2.0.24) | 2.0.24 | `MIT OR Apache-2.0` |
 | [thiserror-impl](https://crates.io/crates/thiserror-impl/2.0.24) | 2.0.24 | `MIT OR Apache-2.0` |
@@ -138,10 +119,8 @@ CellWeft 自身的许可证待项目所有者决定。公开分发前还需要�
 | [unicode-segmentation](https://crates.io/crates/unicode-segmentation/1.14.0) | 1.14.0 | `MIT OR Apache-2.0` |
 | [unicode-truncate](https://crates.io/crates/unicode-truncate/2.0.1) | 2.0.1 | `MIT OR Apache-2.0` |
 | [unicode-width](https://crates.io/crates/unicode-width/0.2.3) | 0.2.3 | `MIT OR Apache-2.0` |
-| [version_check](https://crates.io/crates/version_check/0.9.5) | 0.9.5 | `MIT/Apache-2.0` |
 | [wasi](https://crates.io/crates/wasi/0.11.1+wasi-snapshot-preview1) | 0.11.1+wasi-snapshot-preview1 | `Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT` |
 | [wasm-bindgen](https://crates.io/crates/wasm-bindgen/0.2.131) | 0.2.131 | `MIT OR Apache-2.0` |
-| [wasm-bindgen-futures](https://crates.io/crates/wasm-bindgen-futures/0.4.81) | 0.4.81 | `MIT OR Apache-2.0` |
 | [wasm-bindgen-macro](https://crates.io/crates/wasm-bindgen-macro/0.2.131) | 0.2.131 | `MIT OR Apache-2.0` |
 | [wasm-bindgen-macro-support](https://crates.io/crates/wasm-bindgen-macro-support/0.2.131) | 0.2.131 | `MIT OR Apache-2.0` |
 | [wasm-bindgen-shared](https://crates.io/crates/wasm-bindgen-shared/0.2.131) | 0.2.131 | `MIT OR Apache-2.0` |
@@ -153,7 +132,6 @@ CellWeft 自身的许可证待项目所有者决定。公开分发前还需要�
 | [windows-link](https://crates.io/crates/windows-link/0.2.1) | 0.2.1 | `MIT OR Apache-2.0` |
 | [windows-sys](https://crates.io/crates/windows-sys/0.101.0) | 0.101.0 | `MIT OR Apache-2.0` |
 | [windows-sys](https://crates.io/crates/windows-sys/0.61.2) | 0.61.2 | `MIT OR Apache-2.0` |
-| [wyz](https://crates.io/crates/wyz/0.5.1) | 0.5.1 | `MIT` |
 | [x11rb](https://crates.io/crates/x11rb/0.13.2) | 0.13.2 | `MIT OR Apache-2.0` |
 | [x11rb-protocol](https://crates.io/crates/x11rb-protocol/0.13.2) | 0.13.2 | `MIT OR Apache-2.0` |
 | [zmij](https://crates.io/crates/zmij/1.0.23) | 1.0.23 | `MIT` |

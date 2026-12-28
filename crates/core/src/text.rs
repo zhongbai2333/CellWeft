@@ -1,4 +1,4 @@
-//! Grapheme-aware single-line editing. Byte indices never leave the editor
+//! Grapheme-aware single-line and multi-line editing. Byte indices never leave the editor
 //! except as valid slice boundaries. Columns are measured in terminal cells.
 use crate::{MAX_TEXT_BYTES, Reject};
 use std::{collections::VecDeque, ops::Range};
@@ -26,6 +26,7 @@ pub struct Editor {
     undo: VecDeque<Line>,
     redo: Vec<Line>,
     limit: usize,
+    multiline: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -39,7 +40,10 @@ pub struct TextWindow<'a> {
 
 impl Editor {
     pub fn new(value: &str, limit: usize) -> Result<Self, Reject> {
-        validate(value, limit)?;
+        Self::with_lines(value, limit, false)
+    }
+    pub fn with_lines(value: &str, limit: usize, multiline: bool) -> Result<Self, Reject> {
+        validate_input(value, limit, multiline)?;
         Ok(Self {
             line: Line {
                 value: value.to_owned(),
@@ -47,9 +51,33 @@ impl Editor {
                 anchor: value.len(),
             },
             limit,
+            multiline,
             undo: VecDeque::new(),
             redo: Vec::new(),
         })
+    }
+    pub fn multiline(&self) -> bool {
+        self.multiline
+    }
+    pub fn cursor(&self) -> usize {
+        self.line.cursor
+    }
+    /// Move to a UTF-8 byte offset on a visible grapheme boundary.
+    pub fn place(&mut self, pos: usize, extend: bool) {
+        let pos = if pos >= self.text().len() {
+            self.text().len()
+        } else {
+            self.text()
+                .grapheme_indices(true)
+                .map(|(i, _)| i)
+                .take_while(|i| *i <= pos)
+                .last()
+                .unwrap_or_default()
+        };
+        self.line.cursor = pos;
+        if !extend {
+            self.line.anchor = pos;
+        }
     }
     pub fn text(&self) -> &str {
         &self.line.value
@@ -119,7 +147,7 @@ impl Editor {
         let end = range.start + text.len();
         let mut value = self.text().to_owned();
         value.replace_range(range, text);
-        validate(&value, self.limit)?;
+        validate_input(&value, self.limit, self.multiline)?;
         // Joining two clusters can consume the old cursor (e.g. paste a ZWJ).
         let cursor = value
             .grapheme_indices(true)
@@ -206,7 +234,10 @@ impl Editor {
 }
 
 pub(crate) fn validate(value: &str, limit: usize) -> Result<(), Reject> {
-    if value.contains(char::is_control) {
+    validate_input(value, limit, false)
+}
+pub(crate) fn validate_input(value: &str, limit: usize, multiline: bool) -> Result<(), Reject> {
+    if value.contains(|c: char| c.is_control() && !(multiline && c == '\n')) {
         return Err(Reject::SingleLine);
     }
     if value.len() > MAX_TEXT_BYTES || value.graphemes(true).count() > limit {

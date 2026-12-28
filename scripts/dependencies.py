@@ -8,16 +8,16 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def render(gui=False):
-    workspace = ROOT / "native" if gui else ROOT
-    info = subprocess.check_output(["cargo", "metadata", "--locked", "--format-version", "1"], cwd=workspace)
+def render(native=False):
+    workspace = ROOT / "native" if native else ROOT
+    info = subprocess.check_output(["cargo", "metadata", "--locked", "--all-features", "--format-version", "1"], cwd=workspace)
     packages = [p for p in json.loads(info)["packages"] if p["source"] is not None]
     lines = [
-        "# GUI 第三方依赖清单" if gui else "# 第三方依赖清单",
+        "# 原生宿主第三方依赖清单" if native else "# 第三方依赖清单",
         "",
-        "本页由 `python3 scripts/dependencies.py" + (" --gui" if gui else "") + "` 读取工作区锁文件生成。使用 `--check` 检查漂移。",
+        "本页由 `python3 scripts/dependencies.py" + (" --native" if native else "") + "` 读取工作区锁文件生成。使用 `--check` 检查漂移。",
         "保留依赖作者填写的许可表达式。清单涵盖可选功能、各目标平台和开发工具，具体产物按构建目标裁剪。",
-        "CellWeft 自身的许可证待项目所有者决定。公开分发前还需要核对所选许可和随包声明。",
+        "CellWeft 自有代码采用 [Apache-2.0](../LICENSE)。上游代码和资源保留其原有条款。参阅[上游依赖和分发](LICENSING.md)。",
         "",
         f"## Rust 依赖（{len(packages)} 项）",
         "",
@@ -28,7 +28,7 @@ def render(gui=False):
         name, version = pkg["name"], pkg["version"]
         license_id = pkg["license"] or "待核对"
         lines.append(f"| [{name}](https://crates.io/crates/{name}/{version}) | {version} | `{license_id}` |")
-    if gui:
+    if native:
         lines.extend([
             "", "## 平台组件", "",
             "以上为 native/Cargo.lock 对应的 Rust 包。Android 还使用 Gradle、Kotlin 和 AndroidX。",
@@ -54,13 +54,13 @@ def render(gui=False):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--gui", action="store_true", help="inspect the separate native workspace")
+    parser.add_argument("--native", "--gui", action="store_true", help="inspect the separate native workspace")
     args = parser.parse_args()
-    output = ROOT / "docs" / ("GUI-DEPENDENCIES.md" if args.gui else "DEPENDENCIES.md")
-    expected = render(args.gui)
+    output = ROOT / "docs" / ("NATIVE-DEPENDENCIES.md" if args.native else "DEPENDENCIES.md")
+    expected = render(args.native)
     if args.check:
         if output.read_text(encoding="utf-8") != expected:
-            raise SystemExit("Update inventory with python3 scripts/dependencies.py" + (" --gui" if args.gui else ""))
+            raise SystemExit("Update inventory with python3 scripts/dependencies.py" + (" --native" if args.native else ""))
     else:
         output.write_text(expected, encoding="utf-8")
 

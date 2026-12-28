@@ -247,3 +247,289 @@ fn repeated_actions_keep_all_invariants() {
         assert!(matches!(s.form().values()["count"], Value::Number(0..=2)));
     }
 }
+
+#[test]
+fn completion_refreshes_an_open_preview_without_editing_the_document() {
+    use std::{cell::Cell, rc::Rc};
+    let result = Rc::new(Cell::new("尚未查询"));
+    let mut s = Session::new("live", "检索", vec![Field::button("go", "查询")])
+        .unwrap()
+        .panel("结果", {
+            let result = result.clone();
+            move |_| result.get().to_owned()
+        })
+        .on_button(move |_, _| {
+            let result = result.clone();
+            Response::task("查询", move || {
+                result.set("两条结果");
+                Update::Done("已完成".into())
+            })
+        });
+    s.send(Action::Activate).unwrap();
+    let ticket = s.progress().unwrap().ticket;
+    s.send(Intent::Panel).unwrap();
+    assert_eq!(s.dialog().unwrap().body, "尚未查询");
+    s.advance(ticket).unwrap();
+    assert_eq!(s.dialog().unwrap().body, "两条结果");
+    s.send(Intent::Back).unwrap();
+    s.send(Intent::Panel).unwrap();
+    assert_eq!(s.dialog().unwrap().body, "两条结果");
+    assert!(!s.dirty());
+    assert_eq!(s.form().focus_id(), Some("go"));
+}
+
+#[test]
+fn shared_inbox_routes_only_to_the_owner_and_current_attempt() {
+    let start = || {
+        let mut s = Session::new("app", "任务", vec![Field::button("go", "开始")])
+            .unwrap()
+            .on_button(|_, _| Response::task("刷新", || Update::Progress(1)));
+        s.send(Action::Activate).unwrap();
+        s
+    };
+    let (mut a, mut b) = (start(), start());
+    assert_eq!(a.progress().unwrap().ticket, b.progress().unwrap().ticket);
+    let token = a.task_token().unwrap();
+    let (returned, msg) = std::thread::spawn(move || (token, Update::Done("旧结果".into())))
+        .join()
+        .unwrap();
+    let initial = b.revision();
+    assert_eq!(returned.report(&mut b, msg.clone()), Err(Reject::Stale));
+    assert_eq!(b.revision(), initial);
+    returned
+        .report(&mut a, Update::Failed("失败".into()))
+        .unwrap();
+    a.send(Intent::Retry).unwrap();
+    let renewed = a.task_token().unwrap();
+    assert_ne!(renewed, returned);
+    assert_eq!(returned.report(&mut a, msg.clone()), Err(Reject::Stale));
+    renewed
+        .report(&mut a, Update::Done("当前任务".into()))
+        .unwrap();
+    assert!(a.task_token().is_none());
+    let cancelled = b.task_token().unwrap();
+    b.send(Intent::CancelTask).unwrap();
+    assert_eq!(cancelled.report(&mut b, msg), Err(Reject::Stale));
+}
+
+#[test]
+fn refresh_external_cache_preserves_focus_validation_and_undo() {
+    use std::{cell::Cell, rc::Rc};
+    let cache = Rc::new(Cell::new("旧"));
+    let data = cache.clone();
+    let mut s = fixture().panel("最新信息", move |_| data.get().to_owned());
+    s.send(Intent::on(
+        "name",
+        Action::Set(Value::Text("新名字".into())),
+    ))
+    .unwrap();
+    s.send(Intent::Panel).unwrap();
+    let before = s.document();
+    let token = s.token().clone();
+    let rev = s.revision();
+    cache.set("新");
+    s.refresh_view();
+    assert_ne!(s.revision(), rev);
+    assert_eq!(s.dialog().unwrap().body, "新");
+    assert_eq!(s.token(), &token);
+    assert_eq!(s.document(), before);
+    assert!(s.dirty() && s.can_undo());
+    s.send(Intent::Back).unwrap();
+    s.send(Intent::Undo).unwrap();
+    assert!(!s.dirty());
+}
+
+#[cfg(feature = "components")]
+#[test]
+fn transient_query_is_explicitly_available_without_entering_the_document() {
+    let session = || {
+        Session::new(
+            "app",
+            "搜索",
+            vec![
+                Field::text("lookup", "输入", "", 30).transient(),
+                Field::button("go", "提交"),
+            ],
+        )
+        .unwrap()
+    };
+    for extended in [true, false] {
+        let mut s = if extended {
+            session()
+                .on_form_button(|_, form| Response::Message(form.text("lookup").unwrap().into()))
+        } else {
+            session().on_button(|_, values| {
+                assert!(!values.contains_key("lookup"));
+                Response::Message("普通回调".into())
+            })
+        };
+        s.send(Intent::on(
+            "lookup",
+            Action::Set(Value::Text("临时输入".into())),
+        ))
+        .unwrap();
+        s.send(Intent::on("go", Action::Activate)).unwrap();
+        assert_eq!(
+            s.notice().text,
+            if extended {
+                "临时输入"
+            } else {
+                "普通回调"
+            }
+        );
+        assert!(!s.document().fields.contains_key("lookup"));
+        assert!(!s.dirty() && !s.can_undo());
+    }
+}
+
+#[cfg(feature = "components")]
+#[test]
+fn a_preview_tracks_transient_input_and_command_errors_are_announced() {
+    let mut s = Session::new(
+        "lookup",
+        "书目",
+        vec![
+            Field::text("query", "检索", "", 50).transient(),
+            Field::button("start", "查询"),
+        ],
+    )
+    .unwrap()
+    .form_panel("预览", |form| {
+        [prelude::paragraph(format!(
+            "书目 {}",
+            form.text("query").unwrap()
+        ))]
+    })
+    .try_on_form_button(|_, form| match form.text("query") {
+        Some("") => Err("请先输入书名".to_owned()),
+        _ => Ok(Response::Message("已提交".to_owned())),
+    });
+    s.send(Intent::Panel).unwrap();
+    assert!(!s.dialog().unwrap().body.contains("小岛"));
+    s.send(Intent::Back).unwrap();
+    s.send(Intent::on("start", Action::Activate)).unwrap();
+    assert!(s.notice().error);
+    assert_eq!(s.notice().text, "请先输入书名");
+    assert!(s.progress().is_none() && !s.can_retry());
+    s.send(Intent::on("query", Action::Set(Value::Text("小岛".into()))))
+        .unwrap();
+    assert!(!s.notice().error && !s.dirty() && !s.can_undo());
+    s.send(Intent::Panel).unwrap();
+    assert_eq!(s.dialog().unwrap().body, "书目 小岛");
+    s.send(Intent::Back).unwrap();
+    s.send(Intent::on("start", Action::Activate)).unwrap();
+    assert_eq!(s.notice().text, "已提交");
+    assert!(!s.notice().error);
+    assert!(!s.document().fields.contains_key("query"));
+}
+
+#[cfg(feature = "components")]
+#[test]
+fn loading_a_document_drops_old_search_terms_but_failed_loads_preserve_them() {
+    let mut s = Session::new(
+        "books",
+        "书目",
+        vec![
+            Field::text("query", "查找", "", 80).transient(),
+            Field::choice("page", "页", "all", [("all", "全部"), ("mine", "收藏")]).transient(),
+            Field::switch("wrap", "换行", true),
+        ],
+    )
+    .unwrap();
+    let original = s.document();
+    let owner = s.token().clone();
+    for (id, text) in [("query", "先前的查询"), ("page", "mine")] {
+        s.send(Intent::on(id, Action::Set(Value::Text(text.into()))))
+            .unwrap();
+    }
+    s.send(Intent::on("wrap", Action::Toggle)).unwrap();
+    let mut bad = original.clone();
+    bad.fields
+        .insert("query".into(), Value::Text("传入查询".into()));
+    assert!(s.load(bad).is_err());
+    assert_eq!(s.token(), &owner);
+    assert_eq!(s.form().text("query"), Some("先前的查询"));
+    assert!(s.dirty());
+    s.load(original.clone()).unwrap();
+    assert_ne!(s.token(), &owner);
+    assert_eq!(s.form().text("query"), Some(""));
+    assert_eq!(s.form().text("page"), Some("all"));
+    assert_eq!(s.document(), original);
+    assert!(!s.dirty() && !s.can_undo());
+}
+
+#[test]
+fn form_panel_tracks_focus_without_invalidating_value_only_panels() {
+    use std::{cell::Cell, rc::Rc};
+    for navigation in [false, true] {
+        let count = Rc::new(Cell::new(0));
+        let calls = count.clone();
+        let mut s = if navigation {
+            fixture().form_panel("焦点", move |form| {
+                calls.set(calls.get() + 1);
+                [prelude::paragraph(form.focus_id().unwrap())]
+            })
+        } else {
+            fixture().panel("字段", move |_| {
+                calls.set(calls.get() + 1);
+                "缓存".to_owned()
+            })
+        };
+        s.send(Intent::Panel).unwrap();
+        s.send(Intent::Back).unwrap();
+        s.send(Action::Next).unwrap();
+        s.send(Intent::Panel).unwrap();
+        if navigation {
+            assert_eq!(s.dialog().unwrap().body, "language");
+            assert_eq!(count.get(), 2);
+        } else {
+            assert_eq!(count.get(), 1);
+        }
+    }
+}
+
+#[cfg(feature = "components")]
+#[test]
+fn only_form_aware_commands_lose_retry_on_transient_selection_changes() {
+    for reads_selection in [false, true] {
+        let session = Session::new(
+            "catalog",
+            "书目",
+            vec![
+                Field::text("filter", "筛选", "甲", 10).transient(),
+                Field::switch("wrap", "折行", true),
+                Field::button("run", "检查"),
+            ],
+        )
+        .unwrap();
+        let mut s = if reads_selection {
+            session.on_form_button(|_, form| {
+                Response::task(form.text("filter").unwrap(), || {
+                    Update::Failed("失败".into())
+                })
+            })
+        } else {
+            session
+                .on_button(|_, _| Response::task("通用检查", || Update::Failed("失败".into())))
+        };
+        s.send(Intent::on("run", Action::Activate)).unwrap();
+        let ticket = s.progress().unwrap().ticket;
+        s.send(Intent::on("filter", Action::Set(Value::Text("乙".into()))))
+            .unwrap();
+        assert_eq!(s.progress().unwrap().ticket, ticket);
+        s.advance(ticket).unwrap();
+        assert_eq!(s.can_retry(), !reads_selection);
+        assert_eq!(s.send(Intent::Retry).is_ok(), !reads_selection);
+        s.send(Intent::on("run", Action::Focus)).unwrap();
+        if reads_selection {
+            s.send(Action::Activate).unwrap();
+            assert_eq!(s.progress().unwrap().name, "乙");
+        }
+        s.send(Intent::on("filter", Action::Set(Value::Text("丙".into()))))
+            .unwrap();
+        s.send(Intent::on("wrap", Action::Toggle)).unwrap();
+        assert!(s.progress().is_none());
+        assert_eq!(s.can_retry(), !reads_selection);
+        assert_eq!(s.notice().text.contains("可按新内容重试"), !reads_selection);
+    }
+}

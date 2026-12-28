@@ -1,9 +1,13 @@
 package dev.cellweft.ui
 
 import android.os.Looper
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import org.json.JSONObject
 import java.io.File
@@ -17,142 +21,194 @@ private fun json(vararg fields: Pair<String, Any?>) = JSONObject().apply {
     fields.forEach { (key, value) -> put(key, value) }
 }
 
-internal fun JSONObject.items(key: String): List<JSONObject> {
-    val array = optJSONArray(key) ?: return emptyList()
-    return List(array.length()) { array.getJSONObject(it) }
+private fun <T> JSONObject.items(key: String, convert: (JSONObject) -> T): List<T> {
+    val array = getJSONArray(key)
+    return List(array.length()) { convert(array.getJSONObject(it)) }
 }
 
-internal class Field(node: JSONObject) {
-    val id = node.getString("id")
-    val label = node.getString("label")
-    val group = node.getString("group")
-    val help = node.getString("help")
-    val display = node.getString("display")
-    val enabled = !node.getBoolean("disabled") && !node.getBoolean("read_only")
-    val presentation = node.optString("presentation")
-    private val control = node.getJSONObject("control")
-    val kind = control.getString("kind")
-    val raw = control.optString("value")
-    val options = control.items("options")
-    val min = control.optInt("min")
-    val max = control.optInt("max")
-    val unit = control.optString("unit")
-    val limit = control.optInt("limit")
+internal fun JSONObject.color(key: String) = Color(getInt(key) or 0xff000000.toInt())
+
+internal data class Metrics(val cols: Int, val rows: Int, val minW: Int, val minH: Int) {
+    fun encode() = json("cols" to cols, "rows" to rows, "min_w" to minW, "min_h" to minH)
 }
 
-internal class Page(snapshot: JSONObject) {
-    val brand = snapshot.getString("brand")
-    val title = snapshot.getString("title")
-    val subtitle = snapshot.getString("subtitle")
-    val panel = if (snapshot.isNull("panel_title")) "" else snapshot.getString("panel_title")
-    val art = snapshot.getString("art")
-    val layout = snapshot.optJSONObject("layout")
-    private val form = snapshot.getJSONObject("form")
-    val fields = form.items("nodes").map(::Field)
-    val focus = form.optString("focus")
-    val errors = snapshot.getJSONObject("errors")
-    val dirty = snapshot.getBoolean("dirty")
-    val modified = snapshot.getJSONArray("modified").let { list ->
-        (0 until list.length()).map { list.getString(it) }.toSet()
+internal open class Cells(source: JSONObject) {
+    val x = source.getInt("x")
+    val y = source.getInt("y")
+    val width = source.getInt("w")
+    val height = source.getInt("h")
+}
+
+internal class Ink(source: JSONObject) : Cells(source) {
+    val color = source.getInt("color") or 0xff000000.toInt()
+    val text = source.getString("text")
+    val bold = source.getBoolean("bold")
+    val strokes = source.optJSONArray("strokes")?.let { lines ->
+        Array(lines.length()) { i ->
+            val line = lines.getJSONArray(i)
+            FloatArray(4) { line.getInt(it) / 12f }
+        }
     }
-    val undo = snapshot.getBoolean("can_undo")
-    val redo = snapshot.getBoolean("can_redo")
-    val retry = snapshot.getBoolean("can_retry")
-    val theme = snapshot.getJSONObject("theme")
-    val notice = snapshot.getJSONObject("notice")
-    val task = snapshot.optJSONObject("task")
-    val dialog = snapshot.optJSONObject("dialog")
 }
 
-internal data class Editor(val field: Field, val draft: String, val error: String = "")
+internal class Region(source: JSONObject) : Cells(source) {
+    val id = source.getString("id")
+    val role = source.getString("role")
+    val label = source.getString("label")
+    val value = source.getString("value")
+    val help = source.getString("help")
+    val checked = if (source.isNull("checked")) null else source.getBoolean("checked")
+    val expanded = if (source.isNull("expanded")) null else source.getBoolean("expanded")
+    val disabled = source.getBoolean("disabled")
+    val invalid = source.getBoolean("invalid")
+    val range = source.optJSONArray("range")?.let { list -> List(3) { list.getInt(it) } }
+}
+
+internal class PaintLayer(source: JSONObject) : Cells(source) {
+    val id = source.getInt("id")
+    var ink by mutableStateOf(source.items("ink", ::Ink))
+}
+
+private fun JSONObject.nextDelay() = optLong("next_ms", -1).takeIf { it > 0 }
+
+internal class Page(source: JSONObject) {
+    val version = source.getLong("version")
+    val scope = source.getString("scope")
+    val route = source.optString("page", "")
+    val canBack = source.optBoolean("can_back", false)
+    val title = source.getString("title")
+    val cols = source.getInt("cols")
+    val rows = source.getInt("rows")
+    val footer = source.getInt("footer")
+    val theme = source.getJSONObject("theme")
+    private val feedback = source.optJSONArray("feedback")
+    val hover = Color((feedback?.optInt(0) ?: theme.getInt("accent")) or 0xff000000.toInt())
+    val pressed = Color((feedback?.optInt(1) ?: theme.getInt("warning")) or 0xff000000.toInt())
+    val notice = source.getJSONObject("notice")
+    val focus = source.getString("focus")
+    val ticket = source.optJSONObject("task")?.getLong("ticket")
+    val layers = if (source.has("layers")) source.items("layers", ::PaintLayer) else emptyList()
+    var nextDelay = source.nextDelay()
+    val ink = source.items("ink", ::Ink)
+    val nodes = source.items("nodes", ::Region)
+}
+
 internal data class Jump(val id: String, val serial: Long)
 
-// A ViewModel retains exactly one Rust handle, including across configuration changes.
-// It never holds an Activity. Only the editor's uncommitted text belongs to Compose.
+// The ViewModel keeps the same Rust handle and IME text across Activity rotation.
+// All coordinates, field decisions, navigation and validation come from Rust.
 internal class Session(page: String, directory: File?) : ViewModel() {
     private var handle: Long? = null
+    private var metrics: Metrics? = null
+    private var reduced = false
+    private var serial = 0L
+    // Logical rows are local to this retained host, independent of density.
+    val scrollRows = mutableMapOf<String, Float>()
     var snapshot by mutableStateOf<Page?>(null)
         private set
     var failure by mutableStateOf<String?>(null)
         private set
-    var editor by mutableStateOf<Editor?>(null)
+    var draft by mutableStateOf(TextFieldValue())
         private set
     var jump by mutableStateOf<Jump?>(null)
         private set
     var exiting by mutableStateOf(false)
         private set
 
-    init { request("open", "app" to page, "directory" to directory?.absolutePath) }
+    val textScale = (request("open", "app" to page, "directory" to directory?.absolutePath)
+        ?.optJSONObject("screen")?.optJSONObject("style")?.optInt("text_scale", 100) ?: 100) / 100f
 
-    private fun request(op: String, vararg data: Pair<String, Any?>): String {
+    private fun request(op: String, vararg data: Pair<String, Any?>): JSONObject? {
         check(Looper.myLooper() == Looper.getMainLooper())
-        try {
+        return try {
             val req = json("api" to 1, "op" to op, "handle" to handle, *data)
             val reply = JSONObject(NativeBridge.exchange(req.toString()))
             check(reply.getInt("api") == 1) { "运行库版本不匹配" }
             check(!reply.has("error")) { reply.optString("error") }
-            val effect = reply.getString("effect")
-            if (op == "close") {
-                handle = null
-                return effect
-            }
-            handle = reply.getLong("handle")
-            val current = Page(reply.getJSONObject("screen"))
-            snapshot = current
-            if (effect == "edit") {
-                val field = current.fields.first { it.id == current.focus }
-                editor = Editor(field, field.raw)
-            }
-            if (effect == "exit") exiting = true
-            return effect
+            handle = if (op == "close") null else reply.getLong("handle")
+            reply
         } catch (e: Exception) {
-            failure = e.message ?: "无法读取界面"
+            failure = e.message ?: "无法读取字符界面"
+            null
         } catch (e: LinkageError) {
             failure = "无法加载此设备的 CellWeft 运行库"
+            null
         }
-        return "rejected"
     }
 
-    fun send(op: String, vararg data: Pair<String, Any?>): String {
-        val palette = op == "pick" && snapshot?.dialog?.optString("kind") == "palette"
-        val result = request("send", "intent" to json("op" to op, *data))
-        val p = snapshot ?: return result
-        if (p.dialog == null && (palette || op == "undo" || op == "redo" ||
-                op == "save" && p.errors.length() > 0)) {
-            jump = Jump(p.focus, (jump?.serial ?: 0) + 1)
+    fun resize(size: Metrics) {
+        if (size == metrics) return
+        metrics = size
+        render()
+    }
+
+    fun update(text: TextFieldValue) {
+        val changed = draft.text != text.text || draft.composition != null
+        draft = text
+        if (changed && text.composition == null && snapshot?.scope == "palette") send("search")
+    }
+
+    fun send(id: String, version: Long? = snapshot?.version, number: Int? = null) {
+        if (version == null || version != snapshot?.version) return
+        if (draft.composition != null && id in listOf("commit", "key:enter", "key:save")) return
+        val text = if (id == "search" || snapshot?.scope == "edit") draft.text else null
+        render(json("version" to version, "id" to id, "number" to number, "text" to text))
+    }
+
+    private fun render(event: JSONObject? = null, ticket: Long? = null) {
+        val size = metrics ?: return
+        val old = snapshot
+        val result = request("frame", "metrics" to size.encode(),
+            "now_ms" to SystemClock.uptimeMillis(), "reduced" to reduced,
+            "event" to event, "ticket" to ticket) ?: return
+        val next = Page(result.getJSONObject("scene"))
+        snapshot = next
+        val effect = result.getString("effect")
+        if (effect == "exit") exiting = true
+        if (old?.scope != next.scope) {
+            val value = next.nodes.firstOrNull { it.id == "edit" || it.id == "search" }?.value.orEmpty()
+            draft = TextFieldValue(value, TextRange(0, value.length))
         }
-        return result
+        val op = event?.optString("id")
+        val returning = next.scope == "main" && old != null &&
+            (old.scope != next.scope || old.route != next.route || op == "key:back" || op == "back")
+        val invalidField = op != null && next.notice.getBoolean("error") &&
+            old?.notice?.optLong("serial") != next.notice.optLong("serial") &&
+            next.nodes.any { it.id == next.focus && it.invalid }
+        if (returning || invalidField || op?.startsWith("nav:") == true ||
+            op in listOf("undo", "redo", "key:up", "key:down", "key:undo", "key:redo") ||
+            op in listOf("save","key:save") && next.notice.getBoolean("error") ||
+            next.scope == "edit" && effect == "rejected") {
+            jump = Jump(next.focus, ++serial)
+        }
     }
 
-    fun field(f: Field, action: String = "activate", value: Any? = null) =
-        send("field", "id" to f.id, "action" to json("type" to action, "value" to value))
-
-    fun tick(ticket: Long) {
-        if (snapshot?.task?.getLong("ticket") == ticket) request("tick", "ticket" to ticket)
-    }
     fun arrived(target: Jump) { if (jump == target) jump = null }
     fun exitHandled() { exiting = false }
-    fun draft(text: String) { editor = editor?.copy(draft = text, error = "") }
-    fun cancel() { editor = null }
-    fun commit() {
-        val edit = editor ?: return
-        val value: Any = if (edit.field.kind == "stepper") {
-            edit.draft.trim().toIntOrNull() ?: run {
-                editor = edit.copy(error = "请输入整数")
-                return
-            }
-        } else edit.draft
-        editor = if (field(edit.field, "set", value) == "rejected") {
-            edit.copy(error = snapshot?.notice?.getString("text") ?: "输入无效")
-        } else null
+    fun back() = send(if (snapshot?.scope == "main" && snapshot?.canBack != true) "key:quit" else "key:back")
+    fun tick(ticket: Long) { if (snapshot?.ticket == ticket) render(ticket = ticket) }
+    fun motion(reduce: Boolean) {
+        if (reduced == reduce) return
+        reduced = reduce
+        render()
     }
-    fun back() {
-        when {
-            editor != null -> cancel()
-            snapshot?.dialog != null -> send("back")
-            else -> send("quit")
+
+    fun animate(page: Page) {
+        val size = metrics ?: return
+        if (snapshot !== page || reduced) return
+        val result = request("animate", "metrics" to size.encode(),
+            "version" to page.version, "now_ms" to SystemClock.uptimeMillis()) ?: return
+        val damage = result.optJSONObject("damage") ?: return render()
+        if (damage.getLong("version") != page.version) return render()
+        val changes = damage.getJSONArray("layers")
+        for (index in 0 until changes.length()) {
+            val change = changes.getJSONObject(index)
+            val layer = page.layers.getOrNull(change.getInt("id")) ?: return render()
+            layer.ink = change.items("ink", ::Ink)
         }
+        page.nextDelay = damage.nextDelay()
     }
+
     override fun onCleared() {
         if (handle != null) request("close")
     }
