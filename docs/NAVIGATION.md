@@ -4,7 +4,7 @@
 
 ## 从一份能运行的代码开始
 
-在仓库根目录运行下列命令，目录名可以更换。模板只启用 `components`，无需引入图表、动画、整套示例或新的运行时依赖。
+在仓库根目录运行下列命令，目录名可以更换。`flow` 模板启用 `motion`，它已包含 `components`。如果只需要导航，去掉 `.transitions(...)` 并将功能改为 `components` 即可。
 
 ```sh
 python3 scripts/new-app.py target/my-journal --id journal --template flow
@@ -35,6 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ])).focus("run").layout(centered(60));
 
     let app = Session::pages("lookup", [home, detail])?
+        .transitions(Transitions::default())
         .chrome(Chrome::minimal())
         .submit_with("query", "find")?
         .task_limits(4, 8)
@@ -81,6 +82,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 `Page::focus` 指定首次进入时的首选控件。默认返回时恢复离开前的字段，`Page::return_focus` 可以固定返回目标，例如回到检索框。若原目标已不可见，退到可用控件。每个宿主根据自己的视口滚动到目标，窗口变宽、字号改变后不要求像素位置完全相同。
 
 页面之间可以共享 [外边距、内边距和留白规则](LAYOUT.md#页面间距和对齐)。根据内容空间选择分栏，尽量不要在高度刚好跨过软键盘的临界值时突然更改整页的行距。
+
+## 页面和菜单过渡
+
+已有页面默认直接切换。启用 `motion` 后，在会话构造链上加 `.transitions(Transitions::default())` 即可。需要弹窗时还要启用 `overlays`，按[覆盖层指南](OVERLAYS.md)选择摆放和尺寸。两个功能都不增加第三方运行时依赖。
+
+| 场景 | 默认表现 |
+| --- | --- |
+| 进入、替换或返回到另一个页面 | 前 136 毫秒让旧页向主题背景色淡出，在对比度最低处换字，再用 136 毫秒显示新页。字符坐标始终固定。 |
+| 打开菜单 | 内容和按钮立即就位，背景在 140 毫秒内变暗。窄屏贴底，宽屏仍用锚点或居中位置。 |
+| 关闭菜单 | 立即还原焦点，背景在 85 毫秒内恢复。 |
+| 输入、局部展开、搜索筛选、任务进度、同页重建 | 保持当前页面，不触发整页过渡。编辑器、开屏和整页回退的对话框直接显示。 |
+
+用 `Transitions::default().page(220).popup(120, 80)` 自定义毫秒数。某一项设为 `0` 就会跳过该过渡。例如 [layers](../examples/catalog/src/layers.rs) 只展示菜单过渡。动画期间仍可立即返回，反向切页从当前亮度开始。旧页还可见时不能点穿到新按钮。屏幕阅读器只收到当前内容和焦点，逐行模式、静态快照和减少动态效果模式直接呈现结果。终端可加 `--no-motion` 对照运行，SSH 和 `NO_COLOR` 环境也会关闭过渡。
+
+### 重建动态页面
+
+列表结构改变时，如果需要用新 `Session` 替换旧会话，在新会话加载配置和恢复书签之后调用 `next.continue_transitions_from(&previous)`。这只在应用标识一致时延续视觉关联，旧事件仍会失效。切换用户、重新登录、换标签或加载其他文档时应创建独立会话。
+
+### 自建宿主的绘制顺序
+
+每个窗口或标签使用独立的 `Surface`，用单调时钟调用 `render_at`。只在版本改变且 `cue.from_version` 匹配上一帧时播放一次 `Scene::transition()`。在 `cue.sample(now_ms)` 返回 `None` 时停止。窗口尺寸改变、系统关闭动画或文档被替换时丢弃旧画面。浏览器的 `transitions(terminal)` 在替换画布前调用 `capture(before, scene, dimensions)`，绘制新页并恢复滚动后执行其返回的函数。它不需要额外的网络请求。
+
+本地窗口可以改用 `Surface::window_at`，从 `Scene::window_fade()` 取得裁剪后的可见字符。按 `next_ms` 调用 `animate`，只需更新 `Damage.fade`，字段消失时移除绘制层。原生桥把临时字符放在本地回复的 `fade` 字段里。普通 `Scene` 序列化只携带过渡参数，不携带上一页的字符。验证见[终端](../crates/cellweft/tests/fades.rs)、[Web](../scripts/web/navigation.cjs)、[桌面](../native/desktop/src/tests.rs)和[移动端](../native/mobile/tests/roundtrip.rs)用例。
 
 ## 按需出现的内容
 

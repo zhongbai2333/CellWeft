@@ -2,7 +2,7 @@
 //! list. No host can click, tab to, or announce a control behind the modal.
 mod flash;
 mod opening;
-use super::{Cells, Scene};
+use super::{Cells, Scene, window::Window};
 use crate::{Border, Control, DialogKind, OverlayStyle, Placement, Session};
 pub(super) use flash::FlashClock;
 pub(super) use opening::Opening;
@@ -25,55 +25,6 @@ fn shade(color: u32, base: u32, dim: u8) -> u32 {
     channel(16) | channel(8) | channel(0)
 }
 
-/// TTYs pin both bands; other hosts scroll the top and only pin a footer.
-struct Window {
-    start: usize,
-    end: usize,
-    offset: usize,
-    bottom: usize,
-}
-impl Window {
-    fn new(page: &Scene, position: Option<usize>, focus: Option<Cells>) -> Self {
-        let rows = usize::from(page.metrics.rows);
-        let (start, end) = if page.terminal_host {
-            (page.start, page.end)
-        } else {
-            (0, page.rows - page.footer)
-        };
-        let bottom = rows.saturating_sub(page.rows - end);
-        let room = bottom.saturating_sub(start);
-        let mut offset = position
-            .unwrap_or_default()
-            .min((end - start).saturating_sub(room));
-        if let Some(r) = focus.filter(|r| r.y >= start && r.y < end && room > 0) {
-            let first = r.y - start;
-            if position.is_none() && first >= room {
-                offset = first
-                    .saturating_sub(room / 2)
-                    .min((end - start).saturating_sub(room));
-            }
-            offset = offset
-                .min(first)
-                .max((r.end() - start).saturating_sub(room).min(first));
-        }
-        Self {
-            start,
-            end,
-            offset,
-            bottom,
-        }
-    }
-    fn line(&self, y: usize) -> Option<usize> {
-        if y < self.start {
-            Some(y)
-        } else if y >= self.end {
-            Some(self.bottom + (y - self.end))
-        } else {
-            y.checked_sub(self.offset)
-                .filter(|&at| at >= self.start && at < self.bottom)
-        }
-    }
-}
 impl Scene {
     pub(super) fn panel_style(&self, s: &Session, editing: bool) -> Option<OverlayStyle> {
         let style = if let Some(d) = s.dialog() {
@@ -205,37 +156,13 @@ impl Scene {
         let panel = Cells::new(x, y, w, h);
         let mut foreground = std::mem::take(&mut self.ink);
         for run in page.all_ink() {
-            let mut r = run.rect;
-            if run.text.is_empty() {
-                let first = (r.y..r.end()).find_map(|row| window.line(row));
-                let last = (r.y..r.end()).rev().find_map(|row| window.line(row));
-                let (Some(top), Some(bottom)) = (first, last) else {
-                    continue;
-                };
-                r.y = top;
-                r.h = bottom.saturating_sub(top) + 1;
-            } else {
-                let Some(line) = window.line(r.y + (r.h - 1) / 2) else {
-                    continue;
-                };
-                // A host may center text inside a multi-row touch target.
-                // Preserve that baseline when it isn't clipped by the viewport.
-                if let Some(top) = window.line(r.y)
-                    && top + r.h <= rows
-                {
-                    r.y = top;
-                } else {
-                    r.y = line;
-                    r.h = 1;
-                }
-            }
-            if r.end() > rows
-                || (r.x >= x && r.right() <= panel.right() && r.y >= y && r.end() <= panel.end())
-            {
+            let Some(mut ink) = window.project(run, rows) else {
+                continue;
+            };
+            let r = ink.rect;
+            if r.x >= x && r.right() <= panel.right() && r.y >= y && r.end() <= panel.end() {
                 continue;
             }
-            let mut ink = run.clone();
-            ink.rect = r;
             ink.color = shade(ink.color, self.theme.background, style.dim);
             self.ink.push(ink);
         }

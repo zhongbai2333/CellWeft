@@ -139,7 +139,8 @@ pub fn run(mut s: Session) -> io::Result<()> {
         TerminalOptions {
             linear: text,
             touch,
-            reduced_motion: no_motion,
+            // NO_COLOR affects the live terminal, not explicit --at-ms samples.
+            reduced_motion: no_motion || env::var_os("NO_COLOR").is_some(),
         },
         &mut |_| None,
     )
@@ -336,7 +337,7 @@ fn next_event(grid: &mut Grid, touch: bool, wait: Option<Duration>) -> io::Resul
             },
             Event::Key(k) if k.kind == KeyEventKind::Release => {}
             Event::FocusLost => {
-                grid.invalidate();
+                grid.suspend();
                 return Ok(Some(event));
             }
             _ => return Ok(Some(event)),
@@ -398,7 +399,7 @@ fn terminal(
         };
         let result = match event {
             Event::Resize(..) => {
-                grid.invalidate();
+                grid.suspend();
                 continue;
             }
             Event::Key(k) if k.kind == KeyEventKind::Press && k.code == KeyCode::F(6) => {

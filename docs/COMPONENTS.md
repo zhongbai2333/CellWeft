@@ -27,7 +27,7 @@ cd ../beacon
 | `components` | `Widget`、`control`、`widget`、`drawing`、`Painter`、`Target`、条件布局和局部状态 |
 | `widgets` | 导航、集合、图表、文本和状态控件，自带 `components` |
 | `art` | `Canvas`、`BrailleCanvas`、字标、颜色、响应式插图和帧素材，自带 `components` |
-| `motion` | 时钟采样、关键帧、补间、画面过渡和局部刷新，自带 `components` |
+| `motion` | 时钟采样、关键帧、补间、[页面淡入淡出](NAVIGATION.md#页面和菜单过渡)和局部刷新，自带 `components` |
 | `overlays` | 选择菜单、确认框、[开屏和横幅](OVERLAYS.md)，自带 `components`，可独立播放开屏帧 |
 | `full` | 上述全部功能，包括组合用法，如 `line_chart`、`spinner` 和会播放的插图 |
 

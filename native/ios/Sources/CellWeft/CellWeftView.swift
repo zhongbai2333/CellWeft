@@ -76,6 +76,43 @@ private struct MountedPage: View {
     }
 }
 
+/// Leave the foreground panel mounted in its final, fully interactive bounds.
+/// Only the old page intercepts physical touches. VoiceOver sees the new page.
+private struct TransitionInk: View {
+    @ObservedObject var fade: WindowFade
+    let grid: GridUnit
+    let background: Color
+    let baselines: GridBaselines
+
+    var body: some View {
+        if let frame = fade.frame {
+            ZStack(alignment: .topLeading) {
+                background
+                if frame.outgoing || fade.panel != nil {
+                    Glyphs(ink: fade.ink, grid: grid, rows: 0..<grid.metrics.rows,
+                           left: 0, baselines: baselines)
+                }
+                if frame.outgoing { background.opacity(frame.shade) }
+            }
+            .frame(width: CGFloat(grid.metrics.cols) * grid.cell)
+            .mask {
+                GeometryReader { view in
+                    Path { path in
+                        path.addRect(CGRect(origin: .zero, size: view.size))
+                        if let panel = fade.panel { path.addRect(grid.rect(panel)) }
+                    }.fill(style: FillStyle(eoFill: true))
+                }
+            }
+            .compositingGroup()
+            .opacity(fade.panel != nil ? 1 - frame.progress : (frame.outgoing ? 1 : frame.shade))
+            .contentShape(Rectangle())
+            .onTapGesture {}
+            .allowsHitTesting(frame.outgoing)
+            .accessibilityHidden(true)
+        }
+    }
+}
+
 private struct BodyPosition: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
@@ -143,6 +180,10 @@ private struct Document: View {
                 if page.footer > 0 { band(end..<page.rows).fixedSize() }
             }
             .overlay(alignment: .top) {
+                if let fade = page.fade {
+                    TransitionInk(fade: fade, grid: grid, background: Color(rgb: page.theme.background),
+                                  baselines: baselines)
+                }
                 if let flash = page.flash, expired != flash.serial {
                     let rect = grid.rect(flash)
                     Glyphs(ink: flash.ink, grid: grid, rows: 0..<flash.h, left: 0, baselines: baselines)

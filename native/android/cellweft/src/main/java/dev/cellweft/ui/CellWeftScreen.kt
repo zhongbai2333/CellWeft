@@ -14,7 +14,12 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
@@ -134,10 +139,46 @@ fun CellWeftScreen(
         LaunchedEffect(model, unit.metrics) { model.resize(unit.metrics) }
         if (scene != null && scene.cols == unit.metrics.cols) {
             key(model, scene.route, scene.scope) { Document(model, scene, unit) }
+            if (active) scene.fade?.let { TransitionInk(it, unit, background) }
             scene.flash?.let { flash ->
                 key(model, flash.serial) { NoticeBar(scene, flash, unit) }
             }
         }
+    }
+}
+
+// The backdrop has no semantics. A press begun on the outgoing page is
+// consumed here and cannot be delivered to a button exposed underneath it.
+@Composable
+private fun TransitionInk(fade: WindowFade, unit: GridUnit, background: Color) {
+    val frame = fade.frame ?: return
+    val panel = fade.panel
+    val alpha = when {
+        panel != null -> 1f - frame.progress
+        frame.outgoing -> 1f
+        else -> frame.shade
+    }
+    val guard = if (frame.outgoing) Modifier.testTag("cw-outgoing").pointerInput(Unit) {
+        awaitPointerEventScope {
+            while (true) awaitPointerEvent().changes.forEach { it.consume() }
+        }
+    } else Modifier
+    val width = with(LocalDensity.current) { (unit.metrics.cols * unit.cell).toDp() }
+    Box(Modifier.width(width).fillMaxHeight().then(guard)
+        .graphicsLayer { this.alpha = alpha }
+        .drawWithContent {
+            if (panel == null) drawContent() else {
+                clipRect((panel.x * unit.cell).toFloat(), (panel.y * unit.line).toFloat(),
+                    ((panel.x + panel.width) * unit.cell).toFloat(),
+                    ((panel.y + panel.height) * unit.line).toFloat(), ClipOp.Difference) {
+                    this@drawWithContent.drawContent()
+                }
+            }
+        }.background(background)) {
+        if (frame.outgoing || panel != null) {
+            Glyphs(unit, 0, 0, unit.metrics.rows, Modifier.matchParentSize()) { fade.ink }
+        }
+        if (frame.outgoing) Box(Modifier.matchParentSize().background(background.copy(alpha = frame.shade)))
     }
 }
 

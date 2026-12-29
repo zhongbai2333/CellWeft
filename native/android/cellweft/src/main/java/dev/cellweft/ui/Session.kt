@@ -78,7 +78,26 @@ internal class Flash(source: JSONObject) : Cells(source) {
 
 private fun JSONObject.nextDelay() = optLong("next_ms", -1).takeIf { it > 0 }
 
-internal class Page(source: JSONObject) {
+internal class FadeFrame(source: JSONObject) {
+    val outgoing = source.getBoolean("outgoing")
+    val shade = source.getDouble("shade").toFloat()
+    val progress = source.getDouble("progress").toFloat()
+}
+
+// One bounded paint-only buffer. A tick never replaces semantic nodes.
+internal class WindowFade(source: JSONObject) {
+    val panel = source.optJSONObject("panel")?.let(::Cells)
+    var ink = source.items("ink", ::Ink)
+        private set
+    var frame by mutableStateOf<FadeFrame?>(FadeFrame(source.getJSONObject("frame")))
+        private set
+    fun advance(next: FadeFrame?) {
+        if (next == null || (panel == null && !next.outgoing)) ink = emptyList()
+        frame = next
+    }
+}
+
+internal class Page(source: JSONObject, val fade: WindowFade? = null) {
     val version = source.getLong("version")
     val scope = source.getString("scope")
     val route = source.optString("page", "")
@@ -171,7 +190,7 @@ internal class Session(page: String, directory: File?) : ViewModel() {
             "now_ms" to SystemClock.uptimeMillis(), "reduced" to reduced,
             "scroll_row" to old?.takeIf { it.scope == "main" }?.let { scrollRows[it.route]?.roundToInt() },
             "event" to event, "ticket" to ticket) ?: return
-        val next = Page(result.getJSONObject("scene"))
+        val next = Page(result.getJSONObject("scene"), result.optJSONObject("fade")?.let(::WindowFade))
         snapshot = next
         val effect = result.getString("effect")
         if (effect == "exit") exiting = true
@@ -217,6 +236,7 @@ internal class Session(page: String, directory: File?) : ViewModel() {
             val layer = page.layers.getOrNull(change.getInt("id")) ?: return render()
             layer.ink = change.items("ink", ::Ink)
         }
+        page.fade?.advance(damage.optJSONObject("fade")?.let(::FadeFrame))
         page.nextDelay = damage.nextDelay()
     }
 

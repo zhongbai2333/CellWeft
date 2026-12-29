@@ -50,6 +50,9 @@ class CellWeftTest {
 
     private fun node(id: String) = ui.onNodeWithTag(id)
     private fun tap(id: String): SemanticsNodeInteraction {
+        // performClick injects a physical touch. The new semantics are available
+        // immediately, but the old page still owns the glass until the midpoint.
+        ui.waitUntil(3000) { ui.onAllNodesWithTag("cw-outgoing").fetchSemanticsNodes().isEmpty() }
         val target = node(id)
         if (!target.isDisplayed()) target.performScrollTo()
         return target.performClick()
@@ -92,6 +95,15 @@ class CellWeftTest {
         node("cw-flash").assertContentDescriptionEquals("交接单已确认").assertHasNoClickAction()
         node("field:ping").assertHasClickAction()
         ui.waitUntil(6000) { ui.onAllNodesWithTag("cw-flash").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun navigationExposesOnlyTheNewAccessibilityActionsImmediately() {
+        open("flow")
+        node("field:open").performSemanticsAction(SemanticsActions.OnClick)
+        node("field:open").assertDoesNotExist()
+        node("field:advanced").performSemanticsAction(SemanticsActions.OnClick)
+        read("field:advanced", "已展开")
+        node("cw-outgoing").assertDoesNotExist()
     }
 
     @Test fun pageAndDisclosureSurviveRecreationAndBackRestoresTheParent() {

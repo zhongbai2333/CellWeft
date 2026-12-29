@@ -99,7 +99,7 @@ impl Desktop {
         if self.input.scope == "main" {
             self.host.set_scroll_row(self.input.scroll_row);
         }
-        let scene = self.host.render_at(metrics, time);
+        let scene = self.host.window_at(metrics, time);
         let expiry = scene.flash().map(|f| f.remaining_ms).filter(|ms| *ms > 0);
         if let Some(delay) = scene.next_ms.into_iter().chain(expiry).min()
             && !ctx.input(|i| i.viewport().minimized.unwrap_or(false))
@@ -139,7 +139,7 @@ impl Desktop {
                 if self.session().view_token() != &view {
                     break;
                 }
-                let next = self.host.render_at(metrics, time);
+                let next = self.host.window_at(metrics, time);
                 if next.scope != scope
                     || matches!(event.id.as_str(), "stop" | "key:stop")
                         && next.task.as_ref().map(|job| job.ticket) != presented_job

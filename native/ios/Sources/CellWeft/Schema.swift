@@ -18,6 +18,7 @@ final class Page: Decodable {
     let task: ProgressState?
     let layers: [PaintLayer]?
     var nextMs: Int?
+    var fade: WindowFade?
     let ink: [Ink]
     let nodes: [Region]
 }
@@ -26,6 +27,32 @@ struct Damage: Decodable {
     let version: UInt64
     let nextMs: Int?
     let layers: [PaintLayer]
+    let fade: FadeFrame?
+}
+
+struct FadeFrame: Decodable {
+    let outgoing: Bool
+    let progress, shade: Double
+}
+
+/// One visible viewport. The bridge only sends the small alpha update on ticks.
+final class WindowFade: Decodable, ObservableObject {
+    struct Panel: Decodable, Cells { let x, y, w, h: Int }
+    let panel: Panel?
+    private(set) var ink: [Ink]
+    @Published private(set) var frame: FadeFrame?
+
+    private enum CodingKeys: CodingKey { case panel, ink, frame }
+    init(from decoder: Decoder) throws {
+        let data = try decoder.container(keyedBy: CodingKeys.self)
+        panel = try data.decodeIfPresent(Panel.self, forKey: .panel)
+        ink = try data.decode([Ink].self, forKey: .ink)
+        frame = try data.decode(FadeFrame.self, forKey: .frame)
+    }
+    func advance(_ next: FadeFrame?) {
+        if next == nil || (panel == nil && next?.outgoing == false) { ink.removeAll() }
+        frame = next
+    }
 }
 
 /// A tick invalidates just the corresponding canvas. Regions, focus and

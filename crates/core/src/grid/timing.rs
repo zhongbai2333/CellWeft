@@ -82,6 +82,9 @@ pub struct Damage<'a> {
     pub version: u64,
     pub next_ms: Option<u32>,
     pub layers: Vec<&'a Layer>,
+    #[cfg(feature = "motion")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fade: Option<super::TransitionSample>,
 }
 
 impl Scene {
@@ -95,6 +98,8 @@ impl Scene {
             version: self.version,
             next_ms: self.next_ms,
             layers: self.layers.iter().filter(|l| l.changed).collect(),
+            #[cfg(feature = "motion")]
+            fade: self.window_fade.as_ref().map(|w| w.frame),
         }
     }
     pub(super) fn add_layer(&mut self, rect: Cells, source: Source) {
@@ -202,5 +207,7 @@ impl Scene {
         self.layers = layers;
         self.next_ms = deadline.map(|at| (at - now).min(u64::from(u32::MAX)) as u32);
         self.animated = self.next_ms.is_some();
+        #[cfg(feature = "motion")]
+        self.schedule_fade();
     }
 }

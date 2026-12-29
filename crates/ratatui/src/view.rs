@@ -1,3 +1,4 @@
+mod fade;
 mod multiline;
 use crate::{Input, Key};
 use cellweft_core::{
@@ -56,6 +57,7 @@ pub struct Grid {
     animated: bool,
     next_ms: Option<u32>,
     surface: Surface,
+    fade: fade::Fade,
     text_offset: usize,
     text_max: usize,
     popup_scroll: bool,
@@ -147,6 +149,13 @@ impl Grid {
         }
         input.key(s, key)
     }
+    /// Drop retained pixels as well as gestures when leaving this surface.
+    pub fn suspend(&mut self) {
+        self.fade = fade::Fade::default();
+        self.surface.invalidate();
+        self.invalidate();
+    }
+
     pub fn invalidate(&mut self) {
         self.contact = None;
         self.hover = None;
@@ -362,11 +371,13 @@ impl Grid {
         let a = f.area();
         paint(f, a, t.foreground, t.background);
         if a.width < 24 || a.height < 6 {
+            self.fade = fade::Fade::default();
             put(f, a, "Min 24 x 6", t.warning);
             return;
         }
         let view = a;
         if let Some((_, editor)) = input.editing().filter(|(_, e)| e.multiline()) {
+            self.fade = fade::Fade::default();
             self.draw_multiline(f, s, editor, view);
             self.feedback(f, s.feedback_colors());
             return;
@@ -523,6 +534,17 @@ impl Grid {
                 });
             }
         }
+        if scene.scope == "main" && (self.touch || s.current_chrome().hints) {
+            self.hints(f, s, input, scene, reading);
+        }
+        // Banners and transient feedback always belong to the live page.
+        let sample = self
+            .fade
+            .paint(f.buffer_mut(), scene, time.filter(|_| !input.in_text()));
+        if let Some(frame) = sample {
+            self.animated = true;
+            self.next_ms = Some(self.next_ms.unwrap_or(u32::MAX).min(frame.next_ms));
+        }
         if let Some(flash) = scene.flash() {
             if flash.remaining_ms > 0 {
                 self.next_ms = Some(self.next_ms.unwrap_or(u32::MAX).min(flash.remaining_ms));
@@ -549,11 +571,19 @@ impl Grid {
                 paint_ink(f, rect, ink, t);
             }
         }
-        if scene.scope != "main" || !self.touch && !s.current_chrome().hints {
+        if sample.is_some_and(|frame| frame.outgoing) {
+            self.hits.clear();
+            self.hover = None;
+            self.contact = None;
+        } else {
             self.feedback(f, scene.feedback);
-            self.surface = surface;
-            return;
         }
+        self.surface = surface;
+    }
+
+    fn hints(&mut self, f: &mut Frame, s: &Session, input: &Input, scene: &Scene, reading: bool) {
+        let t = s.theme();
+        let view = f.area();
         // Even a deliberately narrow, centered page can fit four soft keys.
         let pad = scene
             .region("title")
@@ -593,8 +623,6 @@ impl Grid {
                 .unwrap_or("");
             put(f, line, hint, t.muted);
         }
-        self.feedback(f, scene.feedback);
-        self.surface = surface;
     }
 
     fn touch_bar(

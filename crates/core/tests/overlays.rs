@@ -449,3 +449,51 @@ fn receiving_a_banner_during_a_gesture_or_dialog_does_not_replace_its_target() {
     s.notify("状态", false);
     assert_ne!(s.notice().serial, serial);
 }
+
+#[cfg(feature = "motion")]
+#[test]
+fn popup_fades_preserve_the_final_frame_and_focus_and_skip_fullscreen_fallback() {
+    use cellweft_core::grid::TransitionKind;
+    for m in [
+        Metrics::pointer(100, 32),
+        Metrics::touch(38, 24),
+        Metrics::touch(25, 6),
+    ] {
+        let mut s = form().transitions(Transitions::default());
+        let mut surface = Surface::default();
+        let v = surface.render_at(&s, m, FrameTime::at(1)).version;
+        surface
+            .dispatch(&mut s, Event::new(v, "field:format"))
+            .unwrap();
+        let panel = surface.render_at(&s, m, FrameTime::at(20));
+        let Some(frame) = &panel.overlay else {
+            assert!(panel.transition().is_none());
+            assert_eq!(m.rows, 6);
+            continue;
+        };
+        let rect = frame.rect;
+        let open = panel.transition().unwrap();
+        assert_eq!(open.kind, TransitionKind::Open);
+        assert_eq!(open.duration_ms, 140);
+        assert_eq!(open.panel, Some(rect));
+        assert!(!open.sample(21).unwrap().outgoing);
+        assert_eq!(panel.focus, "pick:0");
+        let v = panel.version;
+        assert_eq!(
+            surface
+                .render_at(&s, m, FrameTime::at(90))
+                .overlay
+                .as_ref()
+                .unwrap()
+                .rect,
+            rect
+        );
+        surface.dispatch(&mut s, Event::new(v, "back")).unwrap();
+        let main = surface.render_at(&s, m, FrameTime::at(95));
+        let close = main.transition().unwrap();
+        assert_eq!(close.kind, TransitionKind::Close);
+        assert_eq!(close.duration_ms, 85);
+        assert_eq!(close.panel, Some(rect));
+        assert_eq!(main.focus, "field:format");
+    }
+}

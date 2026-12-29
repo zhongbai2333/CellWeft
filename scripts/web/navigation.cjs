@@ -83,4 +83,71 @@ async function independentWork(browser, url) {
   } finally { await end(); }
 }
 
-module.exports = {pageHistory, independentWork};
+async function localTransitions(browser, url) {
+  const {page,open,end,field,focus,key} = await pageFor(browser,url,
+    {viewport:{width:390,height:760},hasTouch:true,reducedMotion:'no-preference'});
+  // Existing MediaQueryLists can update a frame after emulateMedia in WebKit.
+  const switchMedia = async (query, options) => {
+    await page.evaluate(q => {
+      window.cwMediaChanged = false;
+      matchMedia(q).addEventListener('change', event => {
+        window.cwMediaChanged = event.matches;
+      }, {once:true});
+    },query);
+    await page.emulateMedia(options);
+    await page.waitForFunction(() => window.cwMediaChanged);
+  };
+  const hit = () => field('advanced').evaluate(node => {
+    const r = node.getBoundingClientRect();
+    const target = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+    return target === node ? 'button' : target?.className;
+  });
+  const sample = () => page.evaluate(() => {
+    const layer = document.querySelector('.cw-transition');
+    return layer && {kind:layer.dataset.kind, touch:layer.style.pointerEvents, ink:+layer.firstChild.style.opacity,
+      veil:+layer.style.opacity,hidden:layer.ariaHidden, controls:layer.querySelectorAll('[data-op]').length};
+  });
+  try {
+    const epoch = new Date('2026-01-01T12:00:00Z');
+    await page.clock.install({time:epoch});
+    await open('/flow/');
+    await page.clock.pauseAt(new Date(epoch.getTime()+10000));
+    assert.equal(await sample(),null);
+    await field('open').evaluate(button => button.click());
+    assert.equal(await focus(),'field:advanced');
+    assert.equal(await field('open').count(),0);
+    assert.deepEqual(await sample(), {kind:'page',touch:'auto',ink:1,veil:1,hidden:'true',controls:0});
+    assert.equal(await hit(),'cw-transition');
+    await page.clock.runFor(68);
+    const dim = await sample();
+    assert.ok(dim.ink < .7 && dim.ink > .49);
+    await key('Escape');
+    assert.equal(await focus(),'field:open');
+    const reversed = await sample();
+    assert.equal(reversed.touch,'none');
+    assert.ok(Math.abs(reversed.veil + dim.ink - 1) < .12);
+    await page.clock.runFor(90);
+    assert.equal(await sample(),null);
+    await field('open').evaluate(button => button.click());
+    await page.clock.runFor(150);
+    assert.equal((await sample()).touch,'none');
+    assert.equal((await sample()).ink,0);
+    assert.equal(await hit(),'button');
+    await page.clock.runFor(160);
+    assert.equal(await sample(),null);
+    await field('advanced').evaluate(button => button.click());
+    assert.equal(await sample(),null, 'disclosure must not fade the page');
+    await page.clock.resume();
+    await switchMedia('(prefers-reduced-motion: reduce)', {reducedMotion:'reduce'});
+    await key('Escape');
+    await key('Escape');
+    assert.equal(await sample(),null);
+    await field('open').evaluate(button => button.click());
+    assert.equal(await sample(),null);
+    await switchMedia('(forced-colors: active)', {reducedMotion:'no-preference',forcedColors:'active'});
+    await key('Escape');
+    assert.equal(await sample(),null);
+  } finally { await end(); }
+}
+
+module.exports = {pageHistory, independentWork, localTransitions};

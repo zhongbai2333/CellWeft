@@ -7,7 +7,13 @@ mod extensions;
 pub use extensions::Painter;
 #[cfg(feature = "motion")]
 mod animation;
+mod navigation;
 mod timing;
+#[cfg(any(feature = "overlays", feature = "motion"))]
+mod window;
+#[cfg(feature = "motion")]
+pub use navigation::Transitions;
+pub use navigation::{TransitionCue, TransitionKind, TransitionSample, WindowFade};
 #[cfg(feature = "motion")]
 mod transitions;
 pub use timing::{Damage, FrameTime, Layer};
@@ -219,6 +225,18 @@ impl Region {
 /// terminal clips it. The scrollable interval is [start, end).
 #[derive(Debug, Serialize)]
 pub struct Scene {
+    #[cfg(feature = "motion")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    transition: Option<TransitionCue>,
+    #[cfg(feature = "motion")]
+    #[serde(skip)]
+    transition_group: Option<crate::SessionToken>,
+    #[cfg(feature = "motion")]
+    #[serde(skip)]
+    transition_origin: Option<String>,
+    #[cfg(feature = "motion")]
+    #[serde(skip)]
+    window_fade: Option<WindowFade>,
     /// Visible modal bounds. All nodes belong to the foreground scope.
     #[cfg(feature = "overlays")]
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -471,6 +471,49 @@ fn editor(
     None
 }
 
+// A temporary painter only. Widgets and AccessKit always represent the
+// destination, while the popup cutout remains at its final cell bounds.
+fn paint_fade(
+    ui: &mut egui::Ui,
+    unit: GridUnit,
+    scene: &Scene,
+    origin: Pos2,
+    baseline: &mut Option<OpticalBaseline>,
+) {
+    let Some(fade) = scene.window_fade() else {
+        return;
+    };
+    let area = ui.max_rect().intersect(ui.clip_rect());
+    let bg = rgb(scene.theme.background);
+    let rows = 0..usize::from(scene.viewport().rows);
+    if let Some(panel) = fade.panel {
+        let r = bounds(unit, origin, panel);
+        let mut ink = ui.new_child(UiBuilder::new().max_rect(area));
+        ink.set_opacity(1. - fade.frame.progress);
+        for clip in [
+            Rect::from_min_max(area.min, pos2(area.right(), r.top())),
+            Rect::from_min_max(pos2(area.left(), r.bottom()), area.max),
+            Rect::from_min_max(pos2(area.left(), r.top()), r.left_bottom()),
+            Rect::from_min_max(r.right_top(), pos2(area.right(), r.bottom())),
+        ] {
+            let clip = clip.intersect(area);
+            if !clip.is_positive() {
+                continue;
+            }
+            ink.set_clip_rect(clip);
+            ink.painter().rect_filled(clip, 0., bg);
+            glyphs(&ink, unit, origin, fade.ink.iter(), &rows, baseline);
+        }
+    } else {
+        if fade.frame.outgoing {
+            ui.painter().rect_filled(area, 0., bg);
+            glyphs(ui, unit, origin, fade.ink.iter(), &rows, baseline);
+        }
+        ui.painter()
+            .rect_filled(area, 0., bg.gamma_multiply(fade.frame.shade));
+    }
+}
+
 pub(super) fn draw(
     ctx: &Context,
     scene: &Scene,
@@ -559,6 +602,11 @@ pub(super) fn draw(
             input.pointer.primary_released(),
         )
     });
+    if scene.window_fade().is_some_and(|fade| fade.frame.outgoing) {
+        local.press = None;
+        local.held = None;
+        local.cancelled = true;
+    }
     let return_pressed = ctx.input(|i| i.key_pressed(Key::Enter) || i.key_pressed(Key::Space));
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE.fill(rgb(scene.theme.background)))
@@ -767,9 +815,11 @@ pub(super) fn draw(
             if scene.scope == "main" {
                 local.scroll_row = scroll.inner;
             }
+            let margin = ((body.width() - f32::from(scene.cols) * unit.cell) * 0.5).max(0.);
+            let origin = body.min + vec2(margin, 0.);
+            paint_fade(ui, unit, scene, origin, &mut baseline);
             if let Some(flash) = scene.flash() {
-                let margin = ((body.width() - f32::from(scene.cols) * unit.cell) * 0.5).max(0.);
-                let rect = bounds(unit, body.min + vec2(margin, 0.), flash.rect);
+                let rect = bounds(unit, origin, flash.rect);
                 glyphs(
                     ui,
                     unit,

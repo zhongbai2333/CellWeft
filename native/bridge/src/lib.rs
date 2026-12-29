@@ -80,6 +80,8 @@ struct Painted<'a> {
     handle: u64,
     effect: Effect,
     scene: &'a Scene,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fade: Option<&'a cellweft_core::grid::WindowFade>,
 }
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -181,7 +183,7 @@ fn run(text: &str, factory: Factory) -> Result<String, &'static str> {
                     _ => return Err("不能在同一帧同时提交输入和任务"),
                 };
                 let scene = match now_ms {
-                    Some(ms) => host.render_at(metrics, FrameTime::at(ms).reduced(reduced)),
+                    Some(ms) => host.window_at(metrics, FrameTime::at(ms).reduced(reduced)),
                     None => host.render(metrics, phase),
                 };
                 return serde_json::to_string(&Painted {
@@ -189,6 +191,7 @@ fn run(text: &str, factory: Factory) -> Result<String, &'static str> {
                     handle,
                     effect,
                     scene,
+                    fade: scene.window_fade(),
                 })
                 .map_err(|_| "无法生成字符界面");
             }

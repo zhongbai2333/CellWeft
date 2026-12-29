@@ -58,6 +58,11 @@ impl Host {
     pub fn render_at(&mut self, metrics: Metrics, time: cellweft_core::grid::FrameTime) -> &Scene {
         self.surface.render_at(&self.session, metrics, time)
     }
+    /// Local window presentation. Alpha and viewport clipping are sampled by
+    /// the same monotonic clock on desktop and both mobile platforms.
+    pub fn window_at(&mut self, metrics: Metrics, time: cellweft_core::grid::FrameTime) -> &Scene {
+        self.surface.window_at(&self.session, metrics, time)
+    }
     pub fn animate(
         &mut self,
         version: u64,

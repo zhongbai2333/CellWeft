@@ -1057,3 +1057,46 @@ fn modal_replaces_background_and_a_flash_adds_only_a_live_status() {
             .all(|(_, n)| n.label() != Some("已保存"))
     );
 }
+
+#[test]
+fn page_fade_guards_new_buttons_but_escape_can_reverse_immediately() {
+    let ctx = Context::default();
+    let mut app = Desktop::new(cellweft_catalog::flow(), None);
+    frame(&mut app, &ctx, 900., 0., vec![]);
+    app.host.send(cellweft_core::Intent::push("report"));
+    frame(&mut app, &ctx, 900., 0.050, vec![]);
+    let button = app.input.boxes["field:advanced"].center();
+    for (time, pressed) in [(0.08, true), (0.10, false)] {
+        frame(
+            &mut app,
+            &ctx,
+            900.,
+            time,
+            vec![
+                Event::PointerMoved(button),
+                Event::PointerButton {
+                    pos: button,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    assert!(!app.session().form().visible("hours"));
+    frame(
+        &mut app,
+        &ctx,
+        900.,
+        0.125,
+        vec![key(Key::Escape, Modifiers::NONE)],
+    );
+    assert_eq!(app.session().page_id(), "dock");
+    frame(&mut app, &ctx, 900., 0.13, vec![]);
+    frame(&mut app, &ctx, 900., 0.31, vec![]);
+    assert!(app.input.boxes.contains_key("field:open"));
+    app.set_reduced_motion(true);
+    app.host.send(cellweft_core::Intent::push("report"));
+    frame(&mut app, &ctx, 900., 0.35, vec![]);
+    assert!(app.input.boxes.contains_key("field:advanced"));
+}

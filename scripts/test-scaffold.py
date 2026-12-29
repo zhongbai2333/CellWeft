@@ -145,7 +145,7 @@ def main():
         subprocess.run([sys.executable, str(SCAFFOLD), str(app), "--id", "journal",
                         "--template", "flow"], check=True)
         run("cargo", "fmt", "--", "--check")
-        assert 'features = ["components"]' in (app / "Cargo.toml").read_text()
+        assert 'features = ["motion"]' in (app / "Cargo.toml").read_text()
         assert "CELLWEFT_WEB_NAVIGATION=history" in (app / "cw").read_text()
         assert 'buttons["field:open"]' in (app / "native/ios/UITests/CellWeftUITests.swift").read_text()
         out = json.loads(run("cargo", "run", "--bin", "journal", "--", "--memory", "--snapshot"))
@@ -168,7 +168,7 @@ def main():
         subprocess.run([sys.executable, str(SCAFFOLD), str(app), "--id", "shift",
                         "--template", "layers"], check=True)
         run("cargo", "fmt", "--", "--check")
-        assert 'features = ["overlays"]' in (app / "Cargo.toml").read_text()
+        assert 'features = ["motion", "overlays"]' in (app / "Cargo.toml").read_text()
         assert 'buttons["field:review"]' in (app / "native/ios/UITests/CellWeftUITests.swift").read_text()
         out = json.loads(run("cargo", "run", "--bin", "shift", "--", "--memory", "--snapshot"))
         assert out["id"] == "shift" and out["dialog"]["kind"] == "splash", out

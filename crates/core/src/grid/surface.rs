@@ -24,6 +24,13 @@ impl Event {
     }
 }
 
+#[derive(PartialEq)]
+enum Presentation {
+    Document,
+    Terminal,
+    Window,
+}
+
 /// A viewport is private to one host. Native IME composition and selection
 /// never round trip through the model, only confirmed input does.
 #[derive(Default)]
@@ -46,24 +53,51 @@ impl Surface {
         self.scroll = Some(row);
     }
     pub fn render(&mut self, s: &Session, metrics: Metrics, phase: usize) -> &Scene {
-        self.show(s, metrics, FrameTime::snapshot(phase), false)
+        self.show(
+            s,
+            metrics,
+            FrameTime::snapshot(phase),
+            Presentation::Document,
+        )
     }
     /// Retain a complete scrollable document across animation ticks.
     pub fn render_at(&mut self, s: &Session, metrics: Metrics, time: FrameTime) -> &Scene {
-        self.show(s, metrics, time, false)
+        self.show(s, metrics, time, Presentation::Document)
+    }
+    /// Local windows share a bounded outgoing display list and a paint clock.
+    /// Remote hosts should use render_at and retain their own pixels instead.
+    pub fn window_at(&mut self, s: &Session, metrics: Metrics, time: FrameTime) -> &Scene {
+        self.show(s, metrics, time, Presentation::Window)
     }
     /// As render_at, with terminal-only toolbars.
     pub fn terminal_at(&mut self, s: &Session, metrics: Metrics, time: FrameTime) -> &Scene {
-        self.show(s, metrics, time, true)
+        self.show(s, metrics, time, Presentation::Terminal)
     }
     /// Explicitly invalidate external presentation data without changing the draft.
     pub fn invalidate(&mut self) {
         self.current = None;
     }
-    fn show(&mut self, s: &Session, metrics: Metrics, time: FrameTime, tty: bool) -> &Scene {
+    fn show(
+        &mut self,
+        s: &Session,
+        metrics: Metrics,
+        time: FrameTime,
+        presentation: Presentation,
+    ) -> &Scene {
+        let tty = presentation == Presentation::Terminal;
+        let window = presentation == Presentation::Window;
+        #[cfg(feature = "motion")]
+        let mut outgoing = None;
         if self.owner.as_ref() != Some(s.view_token()) {
             self.owner = Some(s.view_token().clone());
-            self.current = None;
+            #[cfg(feature = "motion")]
+            {
+                outgoing = self.current.take();
+            }
+            #[cfg(not(feature = "motion"))]
+            {
+                self.current = None;
+            }
             self.editing = None;
             self.opener = None;
         }
@@ -72,10 +106,10 @@ impl Surface {
         }
         let editing = self.editing.is_some();
         if !time.is_snapshot()
-            && self
-                .current
-                .as_ref()
-                .is_some_and(|old| old.reusable(s, metrics, time, tty, editing))
+            && self.current.as_ref().is_some_and(|old| {
+                (old.transition().is_none() || window == old.window_fade().is_some())
+                    && old.reusable(s, metrics, time, tty, editing)
+            })
         {
             let doc = self.current.as_mut().unwrap();
             doc.advance(time);
@@ -115,6 +149,15 @@ impl Surface {
                 })
         }) {
             self.version = self.version.wrapping_add(1);
+        }
+        #[cfg(feature = "motion")]
+        if let Some(source) = outgoing.as_ref().or(previous)
+            && let Some(settings) = &s.transitions
+        {
+            doc.cue(source, settings.0);
+            if window {
+                doc.capture_window(source, self.scroll);
+            }
         }
         doc.version = self.version;
         self.current.insert(doc)

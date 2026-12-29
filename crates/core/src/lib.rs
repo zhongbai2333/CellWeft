@@ -9,6 +9,8 @@ pub mod component;
 mod control;
 mod form;
 pub mod grid;
+#[cfg(feature = "motion")]
+pub use grid::Transitions;
 pub mod layout;
 mod text;
 #[cfg(feature = "widgets")]
@@ -38,6 +40,8 @@ pub use theme::*;
 
 /// Common page builders, shared by the headless and full host crates.
 pub mod prelude {
+    #[cfg(feature = "motion")]
+    pub use crate::Transitions;
     #[cfg(feature = "motion")]
     pub use crate::animation::{Animation, Ease, Keyframes, Repeat, Sample, Tween};
     #[cfg(feature = "art")]

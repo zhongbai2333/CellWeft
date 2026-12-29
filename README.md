@@ -29,7 +29,7 @@ cargo run --locked -p cellweft-studio -- --memory
 | 从一开始就使用线性模式 | `cargo run --locked -p cellweft-studio -- --accessible --memory` |
 | 字符画、表格和动画 | `cargo run --locked -p cellweft-gallery -- --memory` |
 | 可跳过的开屏、确认框和横幅 | `cargo run --locked -p cellweft-gallery --example layers -- --memory` |
-| 逐步导航、后台任务和取消 | `cargo run --locked -p cellweft-gallery --example flow -- --memory` |
+| [页面淡入淡出](docs/NAVIGATION.md#页面和菜单过渡)、后台任务和取消 | `cargo run --locked -p cellweft-gallery --example flow -- --memory` |
 | egui 桌面窗口 | `cargo run --locked --manifest-path native/Cargo.toml -p cellweft-egui --example studio -- --memory` |
 
 ## 写自己的页面

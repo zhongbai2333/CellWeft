@@ -29,6 +29,23 @@ async function overlays(browser, url, engine) {
       }
       await op('progress').waitFor({state:'detached'});
       assert.equal((await state()).task,null);
+      // Inspect both edges in one turn before any animation frame can run.
+      // The visible button must already be the real, focusable hit target.
+      const edges = await field('review').evaluate(trigger => {
+        const edge = () => {
+          const layer = document.querySelector('.cw-transition');
+          const target = document.activeElement;
+          const r = target.getBoundingClientRect();
+          return [layer?.dataset.kind ?? null, target.dataset.op,
+            document.elementFromPoint(r.left+r.width/2, r.top+r.height/2) === target];
+        };
+        trigger.click();
+        const opened = edge();
+        document.querySelector('[data-op="back"]').click();
+        return [opened, edge()];
+      });
+      assert.deepEqual(edges, [[phone ? null : 'open','pick:0',true],
+        [phone ? null : 'close','field:review',true]]);
       await field('dock').click();
       await scope('choose');
       assert.equal(await field('review').count(),0);

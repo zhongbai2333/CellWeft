@@ -1,5 +1,5 @@
 import init, {cw_frame_at, cw_animate, cw_state, cw_event, cw_step, Effect} from './cellweft.js';
-import {metrics, bands, paint, flashBar, reconcile, resetFonts, rgb} from './grid.js';
+import {metrics, bands, paint, transitions, flashBar, reconcile, resetFonts, rgb} from './grid.js';
 
 const byId = id => document.getElementById(id);
 const app = byId('app'), terminal = byId('terminal');
@@ -11,6 +11,7 @@ const coarse = matchMedia('(any-pointer: coarse)');
 async function start() {
   await init();
   const initial = JSON.parse(cw_state(0));
+  const fade = transitions(terminal);
   app.style.fontSize = (initial.style?.text_scale ?? 100) + '%';
   document.title = initial.title + ' · ' + initial.brand;
   app.hidden = false;
@@ -235,6 +236,7 @@ async function start() {
     paintedAt = performance.now();
     scene = JSON.parse(cw_frame_at(cols,rows,minW,minH,paintedAt,reduced.matches,
       before?.scope === 'main' ? Math.round(previousY / previousHeight) : undefined));
+    const play = fade.capture(before, scene, dimensions);
     if (contact && contact.version !== scene.version) cancelContact();
     [body,footer] = bands(scene);
     const [hover, pressed] = scene.feedback;
@@ -299,6 +301,7 @@ async function start() {
       if (before.task && !scene.task && !modal() && document.activeElement === document.body) focus(scene.focus);
     }
     paintScene();
+    play?.();
     flashBar(terminal,scene,dimensions);
     notify(before, op);
     syncHistory();
@@ -447,6 +450,7 @@ async function start() {
   });
   let queued = false;
   const resize = () => {
+    fade.cancel();
     cancelContact();
     if (queued) return;
     queued = true;

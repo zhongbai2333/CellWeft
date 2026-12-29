@@ -362,9 +362,9 @@ def main():
     if args.template == "gallery" or "full" in features:
         features = ["full"]
     elif args.template == "layers":
-        features = sorted(set(features) | {"overlays"})
-    elif args.template == "flow" and not features:
-        features = ["components"]
+        features = sorted(set(features) | {"overlays", "motion"})
+    elif args.template == "flow":
+        features = sorted(set(features) | {"motion"})
     if not re.fullmatch("[a-z][a-z0-9]{0,31}", args.id):
         parser.error("--id 需要 1 到 32 个小写字母或数字，以字母开头")
     if args.id in {"build", "deps", "examples", "incremental"}:

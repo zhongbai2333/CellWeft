@@ -38,6 +38,7 @@ pub fn layers() -> Session {
     .chrome(Chrome::minimal())
     .with_layout(centered(64))
     .overlays(OverlayStyle::default().width(40))
+    .transitions(Transitions::default().page(0))
     .on_form_button(|id, form| {
         let dock = match form.text("dock") {
             Some("left") => Dock::TopLeft,

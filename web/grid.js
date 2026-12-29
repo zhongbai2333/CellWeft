@@ -319,3 +319,102 @@ export function flashBar(terminal, scene, unit) {
   bar.place();
   paint(bar.node,{cols:f.w,rows:f.h,ink:f.ink,theme:scene.theme},unit);
 }
+
+// Capture only the visible, decorative ink before replacing a page. A host
+// calls the returned function after restoring scroll and painting the new ink.
+// One local clock, no duplicated controls, focus, live regions or frame RPCs.
+export function transitions(terminal) {
+  const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  let running;
+  function cancel() {
+    if (!running) return;
+    cancelAnimationFrame(running.frame);
+    running.layer.remove();
+    running.pixels.width = running.pixels.height = 0;
+    running = undefined;
+  }
+  const disabled = () => document.hidden || reduced.matches || forced.matches ||
+    (window.visualViewport && visualViewport.scale !== 1);
+  function capture(before, scene, {cw,rh}) {
+    if (disabled()) { cancel(); return; }
+    if (before?.version === scene.version) return;
+    const old = running;
+    cancel();
+    const cue = scene.transition;
+    if (!before || !cue || cue.from_version !== before.version || before.cols !== scene.cols ||
+        !cue.duration_ms || before.scope === 'edit' || scene.scope === 'edit') return;
+    const page = cue.kind === 'page';
+    const bounds = terminal.getBoundingClientRect();
+    const width = bounds.width, height = innerHeight;
+    if (!width || !height) return;
+    // Bound the transient allocation, including on high-DPI and long pages.
+    const scale = Math.min(devicePixelRatio, Math.sqrt(4194304 / (width * height)),
+      4096 / Math.max(width,height));
+    const pixels = document.createElement('canvas');
+    pixels.width = Math.ceil(width*scale);
+    pixels.height = Math.ceil(height*scale);
+    const ctx = pixels.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(scale,scale);
+    const bg = rgb(scene.theme.background);
+    ctx.fillStyle = bg;
+    ctx.fillRect(0,0,width,height);
+    for (const tile of terminal.querySelectorAll('.ink:not(.cw-flash) > canvas')) {
+      if (!tile.width || !tile.height) continue;
+      const r = tile.getBoundingClientRect();
+      if (!r.width || !r.height || r.top >= height || r.bottom <= 0) continue;
+      const x = r.left-bounds.left;
+      if (tile.closest('#dock')) ctx.fillRect(x,r.top,r.width,r.height);
+      ctx.drawImage(tile,x,r.top,r.width,r.height);
+    }
+    return () => {
+      const start = performance.now(), duration = cue.duration_ms;
+      let offset = cue.offset_ms;
+      if (page && old?.from === scene.page && old.to === before.page) {
+        offset = duration * Math.max(0,1-(start-old.start+old.offset)/old.duration);
+      }
+      if (cue.panel) {
+        // The panel is already at its final, interactive position. Leave a
+        // hole in the captured backdrop, including on a scrolled source page.
+        const p = cue.panel, top = cue.kind === 'open' ? terminal.getBoundingClientRect().top : bounds.top;
+        ctx.clearRect(p.x*cw,top+p.y*rh,p.w*cw,p.h*rh);
+        if (cue.kind === 'open') {
+          ctx.fillStyle = rgb(scene.theme.line);
+          ctx.globalAlpha = 0.16;
+          ctx.fillRect(p.x*cw,top+p.y*rh,p.w*cw,p.h*rh);
+        }
+      }
+      const layer = document.createElement('div');
+      layer.setAttribute('aria-hidden','true');
+      layer.className = 'cw-transition';
+      layer.dataset.kind = cue.kind;
+      Object.assign(layer.style, {position:'fixed',top:'0',left:bounds.left+'px',
+        width:width+'px',height:height+'px',zIndex:2,background:page ? bg : 'transparent'});
+      Object.assign(pixels.style, {display:'block',width:'100%',height:'100%',pointerEvents:'none'});
+      layer.append(pixels);
+      terminal.append(layer);
+      running = {layer,pixels,start,duration,offset,from:page && before.page,to:scene.page};
+      function tick() {
+        const t = (performance.now()-start+offset)/duration;
+        if (t >= 1 || disabled()) { cancel(); return; }
+        const outgoing = page && t < 0.5;
+        // Never activate a destination by clicking through the old page.
+        layer.style.pointerEvents = outgoing ? 'auto' : 'none';
+        if (page) {
+          pixels.style.opacity = outgoing ? 1-1.8*t : 0;
+          layer.style.opacity = outgoing ? 1 : 1.8*(1-t);
+        } else {
+          layer.style.opacity = 1-t*t*(3-2*t);
+        }
+        running.frame = requestAnimationFrame(tick);
+      }
+      tick();
+    };
+  }
+  for (const media of [reduced,forced]) media.addEventListener('change',cancel);
+  document.addEventListener('visibilitychange',cancel);
+  addEventListener('pagehide',cancel);
+  addEventListener('resize',cancel);
+  window.visualViewport?.addEventListener('resize',cancel);
+  return {capture,cancel};
+}

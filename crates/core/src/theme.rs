@@ -1,6 +1,6 @@
 //! Named color roles. The same sRGB tokens are consumed by all visual hosts.
 use serde::{Deserialize, Serialize};
-#[derive(Debug, Clone, Copy, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Theme {
     pub name: &'static str,
     pub background: u32,

@@ -806,3 +806,226 @@ fn shared_insets_survive_dialogs_width_changes_and_extreme_preferences() {
         }
     }
 }
+
+#[cfg(feature = "motion")]
+#[test]
+fn navigation_only_fades_real_page_changes_and_reverses_from_current_brightness() {
+    use cellweft_core::grid::{FrameTime, TransitionKind};
+    let mut surface = Surface::default();
+    let m = Metrics::pointer(96, 25);
+    let mut s = app().transitions(Transitions::default());
+    let first = surface.render_at(&s, m, FrameTime::at(0));
+    let v = first.version;
+    assert!(first.transition().is_none());
+    s.send(Intent::push("list")).unwrap();
+    let page = surface.render_at(&s, m, FrameTime::at(30));
+    assert_eq!(page.page, "list");
+    assert_eq!(page.next_ms, None, "hosts sample cues locally");
+    let cue = page.transition().unwrap();
+    assert_eq!(cue.kind, TransitionKind::Page);
+    assert_eq!(cue.from_version, v);
+    assert_eq!(cue.duration_ms, 272);
+    assert_eq!(cue.sample(166).unwrap().shade, 0.9);
+    assert!(cue.sample(97).unwrap().outgoing);
+    assert!(!cue.sample(166).unwrap().outgoing);
+    assert!(cue.sample(302).is_none());
+    assert!(
+        surface
+            .dispatch(&mut s, Event::new(v, "field:find"))
+            .is_err()
+    );
+    s.send(Intent::Back).unwrap();
+    let back = surface
+        .render_at(&s, m, FrameTime::at(98))
+        .transition()
+        .unwrap();
+    assert_eq!(back.offset_ms, 204);
+    assert_eq!(
+        back.sample(98).unwrap().shade,
+        cue.sample(98).unwrap().shade
+    );
+    assert!(!back.sample(98).unwrap().outgoing);
+    assert!(
+        surface
+            .render_at(&s, m, FrameTime::at(166))
+            .transition()
+            .is_none()
+    );
+    s.send(Intent::Forward).unwrap();
+    assert!(
+        surface
+            .render_at(&s, m, FrameTime::at(170))
+            .transition()
+            .is_some()
+    );
+    s.refresh_view();
+    assert!(
+        surface
+            .render_at(&s, m, FrameTime::at(200))
+            .transition()
+            .is_none()
+    );
+    s.send(Intent::push("detail")).unwrap();
+    let cue = surface
+        .render_at(&s, m, FrameTime::at(210))
+        .transition()
+        .unwrap();
+    assert_eq!(cue.offset_ms, 0);
+    let b = serde_json::to_value(surface.render_at(&s, m, FrameTime::at(211))).unwrap();
+    assert_eq!(b["transition"]["kind"], "page");
+    assert_eq!(b["transition"].as_object().unwrap().len(), 4);
+    activate(&mut s, "more");
+    assert!(
+        surface
+            .render_at(&s, m, FrameTime::at(260))
+            .transition()
+            .is_none()
+    );
+}
+
+#[cfg(feature = "motion")]
+#[test]
+fn transitions_respect_opt_in_session_boundaries_resize_and_motion_settings() {
+    use cellweft_core::grid::FrameTime;
+    let mut surface = Surface::default();
+    let m = Metrics::touch(40, 24);
+    let mut s = app();
+    assert!(
+        !surface
+            .render_at(&s, m, FrameTime::at(0))
+            .transition_source()
+    );
+    s.send(Intent::push("list")).unwrap();
+    assert!(
+        surface
+            .render_at(&s, m, FrameTime::at(1))
+            .transition()
+            .is_none()
+    );
+    let mut s = app().transitions(Transitions::default());
+    assert!(
+        surface
+            .render_at(&s, m, FrameTime::at(2))
+            .transition()
+            .is_none()
+    );
+    let mut t = app().transitions(Transitions::default().page(100));
+    t.send(Intent::push("detail")).unwrap();
+    assert!(
+        surface
+            .render_at(&t, m, FrameTime::at(3))
+            .transition()
+            .is_none()
+    );
+    s.continue_transitions_from(&t);
+    assert!(
+        surface
+            .render_at(&s, m, FrameTime::at(4))
+            .transition()
+            .is_some()
+    );
+    t.continue_transitions_from(&s);
+    assert_eq!(
+        surface
+            .render_at(&t, m, FrameTime::at(500))
+            .transition()
+            .unwrap()
+            .duration_ms,
+        100
+    );
+    t.send(Intent::Back).unwrap();
+    assert!(
+        surface
+            .render_at(&t, m, FrameTime::at(501).reduced(true))
+            .transition()
+            .is_none()
+    );
+    t.send(Intent::Forward).unwrap();
+    assert!(
+        surface
+            .render_at(&t, m, FrameTime::at(530))
+            .transition()
+            .is_none()
+    );
+    t.send(Intent::Back).unwrap();
+    assert!(
+        surface
+            .render_at(&t, Metrics::touch(41, 24), FrameTime::at(580))
+            .transition()
+            .is_none()
+    );
+    t.send(Intent::Motion).unwrap();
+    t.send(Intent::Forward).unwrap();
+    assert!(
+        !surface
+            .render_at(&t, Metrics::touch(41, 24), FrameTime::at(590))
+            .transition_source()
+    );
+    assert!(surface.render(&s, m, 0).transition().is_none());
+}
+
+#[cfg(feature = "motion")]
+#[test]
+fn outgoing_window_is_clipped_scrolled_inert_and_never_serialized_as_a_scene() {
+    use cellweft_core::grid::FrameTime;
+    let list = stack((0..100).map(|i| button(&format!("doc{i}"), &format!("row-{i:02}"))));
+    let mut s = Session::pages(
+        "shelf",
+        [
+            Page::new("one", "书架", list),
+            Page::new("two", "详情", button("save-note", "保存")),
+        ],
+    )
+    .unwrap()
+    .transitions(Transitions::default());
+    let mut surface = Surface::default();
+    let m = Metrics::touch(41, 18);
+    let old = surface.window_at(&s, m, FrameTime::at(0));
+    assert!(old.rows > 100);
+    let visible_footer = old.footer;
+    let old_rows = old.rows;
+    let end = old_rows - visible_footer;
+    let scroll = old.region("field:doc50").unwrap().rect.y;
+    let footer = old
+        .all_ink()
+        .filter(|run| run.rect.y >= end)
+        .map(|i| (i.rect.y - end, i.text.clone()))
+        .collect::<Vec<_>>();
+    surface.set_scroll_row(scroll);
+    s.send(Intent::push("two")).unwrap();
+    let next = surface.window_at(&s, m, FrameTime::at(10));
+    let fade = next.window_fade().unwrap();
+    assert!(fade.ink.iter().all(|i| i.rect.end() <= 18));
+    let painted = fade.ink.iter().map(|i| i.text.as_str()).collect::<String>();
+    assert!(painted.contains("row-50"));
+    assert!(!painted.contains("row-00"));
+    if visible_footer > 0 {
+        assert!(!footer.is_empty());
+        for (line, text) in footer {
+            assert!(
+                fade.ink
+                    .iter()
+                    .any(|i| i.rect.y == 18 - visible_footer + line && i.text == text)
+            );
+        }
+    }
+    assert!(!serde_json::to_string(next).unwrap().contains("row-50"));
+    assert!(next.region("field:doc50").is_none());
+    let v = next.version;
+    let patch = surface.animate(&s, v, m, FrameTime::at(146)).unwrap();
+    assert!(!patch.fade.unwrap().outgoing);
+    assert_eq!(patch.version, v);
+    assert!(
+        surface
+            .scene()
+            .unwrap()
+            .window_fade()
+            .unwrap()
+            .ink
+            .is_empty()
+    );
+    let patch = surface.animate(&s, v, m, FrameTime::at(282)).unwrap();
+    assert!(patch.next_ms.is_none());
+    assert!(patch.fade.is_none());
+    assert!(surface.scene().unwrap().window_fade().is_none());
+}

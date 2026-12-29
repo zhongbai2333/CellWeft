@@ -45,6 +45,7 @@ pub fn flow() -> Session {
     Session::pages("flow", [home, report])
         .unwrap()
         .brand("TIDELINE")
+        .transitions(Transitions::default())
         .chrome(Chrome::minimal())
         .with_layout(centered(68))
         .try_on_form_button(|id, form| {

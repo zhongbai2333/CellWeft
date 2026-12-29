@@ -75,6 +75,14 @@ impl Scene {
         Self {
             #[cfg(feature = "overlays")]
             overlay: None,
+            #[cfg(feature = "motion")]
+            transition: None,
+            #[cfg(feature = "motion")]
+            transition_origin: None,
+            #[cfg(feature = "motion")]
+            window_fade: None,
+            #[cfg(feature = "motion")]
+            transition_group: s.transitions.as_ref().map(|(_, group)| group.clone()),
             #[cfg(feature = "overlays")]
             flash: None,
             version: 0,

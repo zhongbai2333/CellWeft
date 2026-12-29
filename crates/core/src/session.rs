@@ -246,6 +246,8 @@ enum CommandHandler {
 }
 
 pub struct Session {
+    #[cfg(feature = "motion")]
+    pub(crate) transitions: Option<(crate::grid::Transitions, SessionToken)>,
     #[cfg(feature = "overlays")]
     pub(crate) overlay_style: Option<crate::OverlayStyle>,
     #[cfg(feature = "overlays")]
@@ -324,6 +326,8 @@ impl Session {
             identity: SessionToken(std::sync::Arc::new(())),
             #[cfg(feature = "overlays")]
             overlay_style: None,
+            #[cfg(feature = "motion")]
+            transitions: None,
             #[cfg(feature = "overlays")]
             toast: None,
             #[cfg(feature = "components")]
@@ -847,6 +851,10 @@ impl Session {
     }
     fn clear_transient(&mut self) {
         self.identity = SessionToken::new();
+        #[cfg(feature = "motion")]
+        if let Some((_, group)) = &mut self.transitions {
+            *group = self.identity.clone();
+        }
         self.view_identity = SessionToken::new();
         self.job = None;
         self.queue.clear();

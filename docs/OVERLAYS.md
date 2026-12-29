@@ -17,7 +17,7 @@ cargo run --locked --manifest-path native/Cargo.toml -p cellweft-egui --example 
 python3 scripts/preview.py --layers
 ```
 
-Android 和 iOS 示例使用页面 ID `layers`，启动参数见[平台指南](PLATFORMS.md)。也可以生成自己的多端项目。模板会复制这页 Rust 源码，默认只打开 `overlays`。
+Android 和 iOS 示例使用页面 ID `layers`，启动参数见[平台指南](PLATFORMS.md)。也可以生成自己的多端项目。模板会复制这页 Rust 源码，启用 `overlays` 与 `motion` 来演示[固定位置的菜单过渡](NAVIGATION.md#页面和菜单过渡)。
 
 ```sh
 python3 scripts/new-app.py target/my-shift --id shift --template layers

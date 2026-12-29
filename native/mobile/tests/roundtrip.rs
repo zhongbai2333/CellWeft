@@ -410,3 +410,78 @@ fn mobile_overlay_lifecycle_uses_independent_clocks_and_the_current_route_only()
     assert!(timed(3080, Value::Null)["scene"]["flash"].is_null());
     request(json!({"op":"close","handle":h}));
 }
+
+#[test]
+fn mobile_navigation_sends_the_old_viewport_once_then_only_samples_alpha() {
+    let h = &request(json!({"op":"open","app":"flow"}))["handle"];
+    let m = json!({"cols":39,"rows":24,"min_w":6,"min_h":2});
+    let timed = |now: u64, event: Value, reduced: bool| {
+        request(json!({
+            "op":"frame","handle":h,"metrics":m,"now_ms":now,"reduced":reduced,
+            "scroll_row":0,"event":event
+        }))
+    };
+    let home = timed(100, Value::Null, false);
+    assert!(home.get("fade").is_none());
+    let page = timed(120, hit(&home, "field:open", None), false);
+    assert_eq!(page["scene"]["page"], "report");
+    assert_eq!(page["scene"]["focus"], "field:advanced");
+    assert_eq!(page["scene"]["next_ms"], 34);
+    assert_eq!(page["fade"]["frame"]["outgoing"], true);
+    assert!(
+        page["fade"]["ink"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|run| { run["y"].as_u64().unwrap() + run["h"].as_u64().unwrap() <= 24 })
+    );
+    assert!(!page["fade"]["ink"].as_array().unwrap().is_empty());
+    assert!(page["fade"].get("nodes").is_none());
+    assert!(page["scene"].get("fade").is_none());
+    let tick = |ms: u64| {
+        request(json!({
+            "op":"animate","handle":h,"metrics":m,"now_ms":ms,"version":page["scene"]["version"]
+        }))
+    };
+    let middle = tick(256);
+    assert_eq!(middle["damage"]["fade"]["outgoing"], false);
+    assert!(middle["damage"]["fade"]["shade"].as_f64().unwrap() >= 0.89);
+    assert!(middle["damage"]["fade"].get("ink").is_none());
+    assert_eq!(middle["damage"]["layers"], json!([]));
+    assert!(middle.to_string().len() < 240);
+    let end = tick(392);
+    assert!(end["damage"].get("fade").is_none());
+    assert!(end["damage"]["next_ms"].is_null());
+    let back = timed(400, hit(&page, "back", None), true);
+    assert_eq!(back["scene"]["page"], "dock");
+    assert!(back.get("fade").is_none());
+    assert!(back["scene"].get("transition").is_none());
+    request(json!({"op":"close","handle":h}));
+}
+
+#[test]
+fn mobile_popup_uses_a_fixed_cutout_and_a_live_foreground() {
+    let h = &request(json!({"op":"open","app":"layers"}))["handle"];
+    let frame = |now: u64, event: Value| {
+        request(json!({
+            "op":"frame","handle":h,"metrics":{"cols":40,"rows":31,"min_w":6,"min_h":2},
+            "now_ms":now,"event":event
+        }))
+    };
+    let intro = frame(20, Value::Null);
+    let home = frame(30, hit(&intro, "back", None));
+    assert!(home.get("fade").is_none());
+    let menu = frame(40, hit(&home, "field:review", None));
+    assert_eq!(menu["scene"]["transition"]["kind"], "open");
+    assert_eq!(menu["fade"]["frame"]["outgoing"], false);
+    let cut = &menu["fade"]["panel"];
+    for key in ["x", "y", "w", "h"] {
+        assert_eq!(cut[key], menu["scene"]["overlay"][key]);
+    }
+    let back = frame(60, hit(&menu, "back", None));
+    assert_eq!(back["scene"]["focus"], "field:review");
+    assert_eq!(back["scene"]["transition"]["kind"], "close");
+    assert_eq!(back["fade"]["panel"], *cut);
+    assert!(frame(145, Value::Null).get("fade").is_none());
+    request(json!({"op":"close","handle":h}));
+}

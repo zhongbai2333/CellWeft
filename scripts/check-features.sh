@@ -9,6 +9,7 @@ for package in cellweft-core cellweft-ratatui cellweft-host cellweft; do
 done
 # Banners and startup must work without clipboard, art or motion features.
 cargo test --locked -p cellweft --no-default-features --features overlays --test layers
+cargo test --locked -p cellweft --no-default-features --features motion,overlays --test fades
 for features in "" components widgets art motion overlays widgets,art widgets,motion art,motion full; do
     echo "cellweft-core features = [$features]"
     cargo clippy --locked -p cellweft-core --no-default-features --features "$features" \

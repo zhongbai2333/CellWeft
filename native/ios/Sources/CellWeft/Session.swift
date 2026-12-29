@@ -14,6 +14,7 @@ private struct Reply: Decodable {
     let error: String?
     let scene: Page?
     let damage: Damage?
+    let fade: WindowFade?
 }
 
 private struct BridgeError: LocalizedError {
@@ -135,6 +136,7 @@ final class Session: ObservableObject {
                 }
                 layers[update.id].ink = update.ink
             }
+            current.fade?.advance(damage.fade)
             current.nextMs = damage.nextMs
         } catch {
             failure = error.localizedDescription
@@ -162,6 +164,7 @@ final class Session: ObservableObject {
                 draft = next.nodes.first { $0.id == "edit" || $0.id == "search" }?.value ?? ""
                 composing = false
             }
+            next.fade = result.fade
             page = next
             let invalidField = !action.isEmpty && next.flash == nil && next.statusError == true &&
                 old?.notice.serial != next.notice.serial && next.nodes.contains { $0.id == next.focus && $0.invalid }

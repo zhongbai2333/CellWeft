@@ -26,7 +26,7 @@ Move with ↑ ↓, adjust with ← →, edit with Enter, preview with `v` and qu
 |---|---|
 | Interactive character art and animation | `cargo run --locked -p cellweft-gallery -- --memory` |
 | Skippable startup, adaptive dialogs and banners | `cargo run --locked -p cellweft-gallery --example layers -- --memory` |
-| Navigation and background work | `cargo run --locked -p cellweft-gallery --example flow -- --memory` |
+| [Page fades](docs/NAVIGATION.md#页面和菜单过渡), navigation and background work | `cargo run --locked -p cellweft-gallery --example flow -- --memory` |
 | Native egui window | `cargo run --locked --manifest-path native/Cargo.toml -p cellweft-egui --example studio -- --memory` |
 
 ## Write a page

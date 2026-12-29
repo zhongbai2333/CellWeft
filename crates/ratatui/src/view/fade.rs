@@ -1,0 +1,119 @@
+//! Only viewport pixels are retained. Keep the undimmed destination so a
+//! reversal never blends an already shaded frame or resurrects its hit map.
+use super::{FrameTime, Scene, rgb};
+use cellweft_core::grid::{TransitionKind, TransitionSample};
+use ratatui::{buffer::Buffer, style::Color};
+
+#[derive(Default)]
+pub(super) struct Fade {
+    target: Option<(u64, Buffer)>,
+    from: Option<Buffer>,
+}
+
+impl Fade {
+    pub(super) fn paint(
+        &mut self,
+        buf: &mut Buffer,
+        scene: &Scene,
+        time: Option<FrameTime>,
+    ) -> Option<TransitionSample> {
+        let Some(time) = time.filter(|_| scene.transition_source() && buf.area.width > 0) else {
+            *self = Self::default();
+            return None;
+        };
+        let cue = scene.transition();
+        if self
+            .target
+            .as_ref()
+            .is_none_or(|(version, old)| *version != scene.version || old.area != buf.area)
+        {
+            self.from = self
+                .target
+                .take()
+                .filter(|(version, old)| {
+                    old.area == buf.area && cue.is_some_and(|c| c.from_version == *version)
+                })
+                .map(|(_, pixels)| pixels);
+            self.target = Some((scene.version, buf.clone()));
+        } else if let Some((_, pixels)) = &mut self.target
+            && pixels.content != buf.content
+        {
+            // Scrolling and live widgets can update the viewport without
+            // changing its version. A pure fade needs no additional copy.
+            pixels.content.clone_from(&buf.content);
+        }
+        let Some((cue, frame)) = cue.and_then(|c| c.sample(time.millis).map(|frame| (c, frame)))
+        else {
+            self.from = None;
+            return None;
+        };
+        let old = self.from.as_ref()?;
+        let bg = rgb(scene.theme.background);
+        let w = usize::from(buf.area.width);
+        if cue.kind == TransitionKind::Page {
+            for (row, prior) in buf
+                .content
+                .chunks_exact_mut(w)
+                .zip(old.content.chunks_exact(w))
+            {
+                // Change the glyphs of an entire row at minimum contrast. In
+                // particular never split a wide glyph across two pages.
+                if row == prior {
+                    continue;
+                }
+                if frame.outgoing {
+                    row.clone_from_slice(prior);
+                }
+                for cell in row {
+                    if cell.symbol() != " " {
+                        cell.fg = mix(cell.fg, bg, frame.shade);
+                    }
+                    cell.bg = mix(cell.bg, bg, frame.shade);
+                }
+            }
+        } else if let Some(rect) = cue.panel {
+            let p = frame.progress;
+            for (j, (cell, prior)) in buf.content.iter_mut().zip(&old.content).enumerate() {
+                let x = (j % w) as u16;
+                let y = j / w;
+                if x < rect.x || x >= rect.right() || y < rect.y || y >= rect.end() {
+                    if prior.symbol() == cell.symbol() {
+                        if cell.symbol() != " " {
+                            cell.fg = mix(prior.fg, cell.fg, p);
+                        }
+                        cell.bg = mix(prior.bg, cell.bg, p);
+                    }
+                } else if cue.kind == TransitionKind::Open {
+                    let border =
+                        x == rect.x || x + 1 == rect.right() || y == rect.y || y + 1 == rect.end();
+                    if border {
+                        let u = (x - rect.x) as f32 / rect.w.saturating_sub(1).max(1) as f32;
+                        let v = (y - rect.y) as f32 / rect.h.saturating_sub(1).max(1) as f32;
+                        let v = if w <= 54 { 1. - v } else { v };
+                        let wave = v * 0.54 + ((2. * u - 1.).abs() * 4.).round() * 0.115;
+                        cell.fg = mix(
+                            rgb(scene.theme.line),
+                            cell.fg,
+                            ((p - wave * 0.70) / 0.30).clamp(0., 1.),
+                        );
+                    } else {
+                        cell.bg = mix(cell.bg, rgb(scene.theme.line), 0.29 * (1. - p));
+                    }
+                } else if cell.bg == bg && cell.symbol() != " " {
+                    cell.fg = mix(cell.fg, bg, 0.26 * (1. - p));
+                }
+            }
+        }
+        Some(frame)
+    }
+}
+
+fn mix(c: Color, toward: Color, t: f32) -> Color {
+    if let (Color::Rgb(a, b, c), Color::Rgb(x, y, z)) = (c, toward) {
+        let ch =
+            |base: u8, goal: u8| (f32::from(base) * (1. - t) + f32::from(goal) * t).round() as u8;
+        Color::Rgb(ch(a, x), ch(b, y), ch(c, z))
+    } else {
+        c
+    }
+}
