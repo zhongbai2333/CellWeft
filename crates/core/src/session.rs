@@ -653,10 +653,13 @@ impl Session {
     }
     pub(crate) fn page_has_back(&self) -> bool {
         #[cfg(feature = "components")]
-        if self.path().nth(1).is_some() || self.disclosure_parent().is_some() {
-            return true;
+        {
+            self.path().nth(1).is_some() || self.disclosure_parent().is_some()
         }
-        false
+        #[cfg(not(feature = "components"))]
+        {
+            false
+        }
     }
     pub fn title(&self) -> &str {
         #[cfg(feature = "components")]

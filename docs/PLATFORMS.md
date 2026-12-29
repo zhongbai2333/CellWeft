@@ -139,11 +139,11 @@ struct SettingsPage: View {
 | 设置页，终端，未开启 `overlays` | 1,243,088 | 1,243,104 | 16 |
 | 设置页，网页 gzip | 204,097 | 205,371 | 1,274 |
 | 组件示例，终端，开启 `full` | 1,546,944 | 1,580,192 | 33,248 |
-| 组件示例，网页 gzip | 296,436 | 308,121 | 11,685 |
+| 组件示例，网页 gzip | 296,436 | 308,120 | 11,684 |
 
 设置页也使用共享的网页宿主。以上数据包括宿主改动，不含额外的灯塔交接示例。新功能未引入第三方依赖、字体或动画资源包。若只需要弹窗与横幅，启用 `overlays` 即可。
 
-另用 `python3 scripts/measure-features.py --web` 构建 10 组独立消费者。在同一版框架上，保留同样的五个字段和自定义收藏开关，从 `components` 加入带确认框的按钮、加载任务、开屏和成功横幅后，终端从 1,341,504 变为 1,374,864 字节，增加 33,360 字节。整页 gzip 从 233,472 变为 245,680 字节，增加 12,208 字节。此处包含示例自己的事件处理代码。
+另在 `6567c14` 用 `python3 scripts/measure-features.py --web` 构建 10 组独立消费者。保留同样的五个字段和自定义收藏开关，从 `components` 加入带确认框的按钮、加载任务、开屏和成功横幅后，终端从 1,341,504 变为 1,374,864 字节，增加 33,360 字节。整页 gzip 从 233,472 变为 245,680 字节，增加 12,208 字节。此处包含示例自己的事件处理代码。
 
 复测时分别执行 `cargo build --release --locked -p cellweft-settings` 和 `cargo build --release --locked -p cellweft-gallery`，两者都设 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`。网页还需设置 `CARGO_PROFILE_RELEASE_STRIP=none`、添加 `--target wasm32-unknown-unknown`，再用 [bundle-web.sh](../scripts/bundle-web.sh) 打包。不要在同一条构建命令中同时选择两个示例，否则 Cargo 会合并功能开关。
 

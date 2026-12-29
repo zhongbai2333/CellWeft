@@ -7,10 +7,8 @@ publish.workspace = true
 license.workspace = true
 repository.workspace = true
 
-[dependencies]
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 cellweft-core.workspace = true
 serde.workspace = true
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json.workspace = true
 tempfile = "3.25"
