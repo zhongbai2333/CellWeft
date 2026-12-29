@@ -7,6 +7,7 @@ mod extensions;
 pub use extensions::Painter;
 #[cfg(feature = "motion")]
 mod animation;
+mod easing;
 mod entrance;
 mod navigation;
 pub use entrance::{EntranceCue, EntranceSample};

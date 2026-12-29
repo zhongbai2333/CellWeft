@@ -68,7 +68,7 @@ private struct MountedPage: View {
         .task(id: phase == .active && !reduceMotion ? session.page.map(ObjectIdentifier.init) : nil) {
             guard phase == .active, !reduceMotion, let page = session.page else { return }
             while session.page === page, session.failure == nil, let due = page.nextMs {
-                do { try await Task.sleep(for: .milliseconds(max(34, due))) } catch { return }
+                do { try await Task.sleep(for: .milliseconds(max(17, due))) } catch { return }
                 guard !Task.isCancelled else { return }
                 session.animate(page)
             }

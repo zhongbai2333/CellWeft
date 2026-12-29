@@ -386,10 +386,11 @@ fn terminal(
         let time =
             crate::surface::FrameTime::at(epoch.elapsed().as_millis() as u64).reduced(no_motion);
         term.draw(|f| grid.draw_at(f, s, &input, time))?;
-        // Cap terminal refreshes and wake for the earlier of work and animation.
+        // A 68 ms fade needs more than one intermediate color. Only wake
+        // when a redraw is due, even for hosts capable of faster animation.
         let animation = grid
             .next_ms()
-            .map(|ms| Duration::from_millis(u64::from(ms.max(34))).saturating_sub(start.elapsed()));
+            .map(|ms| Duration::from_millis(u64::from(ms.max(17))).saturating_sub(start.elapsed()));
         let task = s
             .progress()
             .map(|_| Duration::from_millis(90).saturating_sub(tick.elapsed()));

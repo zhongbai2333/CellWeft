@@ -120,7 +120,7 @@ async function localTransitions(browser, url) {
     assert.equal(await hit(),'cw-transition');
     await page.clock.runFor(68);
     const dim = await sample();
-    assert.ok(dim.ink < .7 && dim.ink > .49);
+    assert.ok(dim.ink < .88 && dim.ink > .73);
     await key('Escape');
     assert.equal(await focus(),'field:open');
     const reversed = await sample();
@@ -168,10 +168,18 @@ async function firstPresentation(browser, url) {
       const terminal = document.querySelector('#terminal');
       const unit = {cw:10,rh:24,font:16};
       const target = {x:2,y:1,w:6,h:1};
-      const scene = {version:1,cols:40,rows:15,theme:{background:0x10161c},
-        entrance:{target,duration_ms:340},ink:[{...target,color:0xfedcba}]};
+      const scene = {version:1,cols:40,rows:15,page:'dock',theme:{background:0x10161c,line:0x647688},
+        entrance:{target,duration_ms:408},ink:[{...target,color:0xfedcba}]};
       const fade = transitions(terminal);
       window.begin = () => fade.capture(null,scene,unit)?.();
+      let previous = scene;
+      window.popup = kind => {
+        const transition = {kind,from_version:previous.version,panel:target,offset_ms:0,
+          duration_ms:kind==='open'?140:85};
+        const next = {...scene,version:previous.version+1,entrance:null,transition};
+        fade.capture(previous,next,unit)();
+        previous = next;
+      };
       paint(terminal.firstElementChild,scene,unit);
       terminal.querySelector('input').focus();
       window.begin();
@@ -182,25 +190,43 @@ async function firstPresentation(browser, url) {
       const mark = el.querySelector('canvas');
       const r = mark.getBoundingClientRect(), origin = el.parentElement.getBoundingClientRect();
       return {center:Math.abs(2*r.x+r.width-innerWidth)<1 && Math.abs(2*r.y+r.height-innerHeight)<1,
-        left:r.x-origin.x,top:r.y-origin.y,opacity:+el.style.opacity,
+        left:r.x-origin.x,top:r.y-origin.y,opacity:+el.style.opacity,markOpacity:+mark.style.opacity,
         ink:mark.getContext('2d').getImageData(5,5,1,1).data[3],
         hidden:el.getAttribute('aria-hidden'),pointer:getComputedStyle(el).pointerEvents};
     });
     const start = await sample();
     assert.ok(start.center);
     assert.deepEqual([start.ink,start.hidden,start.pointer],[255,'true','none']);
-    await page.clock.runFor(136);
+    assert.equal(start.markOpacity,0);
+    await page.clock.runFor(51);
+    const lit = await sample();
+    assert.ok(lit.center && lit.markOpacity > .35 && lit.markOpacity < .56 && lit.opacity === 1);
+    await page.clock.runFor(140);
     const moving = await sample();
+    assert.equal(moving.markOpacity,1);
     assert.ok(moving.top < start.top && moving.top > 24 && moving.opacity === 1);
-    await page.clock.runFor(136);
+    await page.clock.runFor(149);
     const landed = await sample();
     assert.ok(Math.abs(landed.left-20)<1 && Math.abs(landed.top-24)<1);
-    assert.ok(landed.opacity>0 && landed.opacity<1);
+    assert.ok(landed.opacity>.21 && landed.opacity<.4);
     await page.keyboard.press('a');
     assert.equal(await sample(),null);
     assert.equal(await page.locator('input').inputValue(),'a');
     await page.evaluate(() => window.begin());
     assert.equal(await sample(),null);
+
+    // The new menu is interactive immediately. Only its backdrop fades,
+    // including when the user closes it half way through opening.
+    const veil = () => page.locator('.cw-transition').evaluate(el => +el.style.opacity);
+    await page.evaluate(() => window.popup('open'));
+    await page.clock.runFor(70);
+    const dim = await veil();
+    assert.ok(dim > .2 && dim < .4);
+    await page.evaluate(() => window.popup('close'));
+    const reversed = await veil();
+    assert.ok(Math.abs(1 - dim - reversed) < .14);
+    await page.clock.runFor(65);
+    assert.equal(await page.locator('.cw-transition').count(),0);
   } finally { await end(); }
 }
 

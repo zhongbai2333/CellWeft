@@ -475,6 +475,7 @@ fn popup_fades_preserve_the_final_frame_and_focus_and_skip_fullscreen_fallback()
         let open = panel.transition().unwrap();
         assert_eq!(open.kind, TransitionKind::Open);
         assert_eq!(open.duration_ms, 140);
+        assert_eq!(open.sample(90).unwrap().progress, 0.75);
         assert_eq!(open.panel, Some(rect));
         assert!(!open.sample(21).unwrap().outgoing);
         assert_eq!(panel.focus, "pick:0");
@@ -493,6 +494,8 @@ fn popup_fades_preserve_the_final_frame_and_focus_and_skip_fullscreen_fallback()
         let close = main.transition().unwrap();
         assert_eq!(close.kind, TransitionKind::Close);
         assert_eq!(close.duration_ms, 85);
+        let sum = open.sample(95).unwrap().progress + close.sample(95).unwrap().progress;
+        assert!((sum - 1.).abs() < 0.02);
         assert_eq!(close.panel, Some(rect));
         assert_eq!(main.focus, "field:format");
     }

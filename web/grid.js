@@ -325,6 +325,13 @@ export function flashBar(terminal, scene, unit) {
 // One local clock, no duplicated controls, focus, live regions or frame RPCs.
 export function transitions(terminal) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+  // Match the Rust transition samples. The clock itself stays reversible.
+  const clamp = t => Math.max(0,Math.min(1,t));
+  const accelerate = t => clamp(t) ** 2;
+  function settle(t) {
+    const x = clamp(t);
+    return Math.max(0,1 - (1-x) ** 3 * (1+3*x));
+  }
   let running, first = true;
   function cancel() {
     if (!running) return;
@@ -385,18 +392,16 @@ export function transitions(terminal) {
       addEventListener(name,cancel,{capture:true,passive:true,signal:input.signal});
     running = {layer,pixels,input};
     const start = performance.now();
-    function ease(t) {
-      const u = Math.max(0,Math.min(t,1));
-      return u*u*(3-2*u);
-    }
     function tick() {
       const t = (performance.now()-start)/duration;
       if (t >= 1 || disabled()) { cancel(); return; }
-      const left = 1-ease((t-.2)/.4);
+      const light = clamp(4*t);
+      const opacity = light*light*(3-2*light);
+      const left = 1-settle((12*t-3)/5);
       const dx = ((innerWidth-width)/2-x)*left, dy = ((innerHeight-height)/2-y)*left;
       pixels.style.transform = 'translate('+dx+'px,'+dy+'px)';
-      if (label) pixels.style.opacity = 1-ease((t-.4)/.2);
-      layer.style.opacity = 1-ease((t-.6)/.4);
+      pixels.style.opacity = label ? opacity * (1-accelerate(6*t-3)) : opacity;
+      layer.style.opacity = accelerate(3-3*t);
       running.frame = requestAnimationFrame(tick);
     }
     tick();
@@ -440,7 +445,11 @@ export function transitions(terminal) {
     return () => {
       const start = performance.now(), duration = cue.duration_ms;
       let offset = cue.offset_ms;
-      if (page && old?.from === scene.page && old.to === before.page) {
+      const reversing = page
+        ? old?.kind === 'page' && old.from === scene.page && old.to === before.page
+        : cue.panel && old?.panel && old.kind !== cue.kind && old.to === scene.page &&
+          ['x','y','w','h'].every(k => old.panel[k] === cue.panel[k]);
+      if (reversing) {
         offset = duration * Math.max(0,1-(start-old.start+old.offset)/old.duration);
       }
       if (cue.panel) {
@@ -463,7 +472,8 @@ export function transitions(terminal) {
       Object.assign(pixels.style, {display:'block',width:'100%',height:'100%',pointerEvents:'none'});
       layer.append(pixels);
       terminal.append(layer);
-      running = {layer,pixels,start,duration,offset,from:page && before.page,to:scene.page};
+      running = {layer,pixels,start,duration,offset,from:before.page,to:scene.page,
+        kind:cue.kind,panel:cue.panel};
       function tick() {
         const t = (performance.now()-start+offset)/duration;
         if (t >= 1 || disabled()) { cancel(); return; }
@@ -471,10 +481,11 @@ export function transitions(terminal) {
         // Never activate a destination by clicking through the old page.
         layer.style.pointerEvents = outgoing ? 'auto' : 'none';
         if (page) {
-          pixels.style.opacity = outgoing ? 1-1.8*t : 0;
-          layer.style.opacity = outgoing ? 1 : 1.8*(1-t);
+          const shade = .9 * accelerate(2 * Math.min(t,1-t));
+          pixels.style.opacity = outgoing ? 1-shade : 0;
+          layer.style.opacity = outgoing ? 1 : shade;
         } else {
-          layer.style.opacity = 1-t*t*(3-2*t);
+          layer.style.opacity = cue.kind === 'open' ? accelerate(1-t) : 1-accelerate(t);
         }
         running.frame = requestAnimationFrame(tick);
       }

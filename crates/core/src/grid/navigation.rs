@@ -1,6 +1,6 @@
 //! Page and popup transitions are paint instructions. They never retain a
 //! previous document, modify hit regions or require a server-side timer.
-use super::{Cells, Scene};
+use super::{Cells, Scene, easing};
 use serde::Serialize;
 
 #[cfg(feature = "motion")]
@@ -89,6 +89,7 @@ pub struct TransitionCue {
 
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct TransitionSample {
+    /// Eased progress, with a page change at the halfway point.
     pub progress: f32,
     pub outgoing: bool,
     /// Fraction of the way toward the background, independent of theme.
@@ -110,18 +111,28 @@ impl TransitionCue {
             return None;
         }
         let t = elapsed as f32 / self.duration_ms as f32;
-        let page = self.kind == TransitionKind::Page;
-        let progress = if page { t } else { t * t * (3. - 2. * t) };
+        let outgoing = self.kind == TransitionKind::Page && t < 0.5;
+        let (progress, shade) = match self.kind {
+            TransitionKind::Page => {
+                // Use the same distance from either end, even on rapid Back.
+                // Keeping this in integer milliseconds avoids a flash caused
+                // by rounding the reverse sample to a different color.
+                let edge = elapsed.min(u64::from(self.duration_ms) - elapsed);
+                let dim = easing::accelerate(2. * edge as f32 / self.duration_ms as f32);
+                (
+                    if outgoing { dim * 0.5 } else { 1. - dim * 0.5 },
+                    0.90 * dim,
+                )
+            }
+            TransitionKind::Open => (easing::decelerate(t), 0.),
+            TransitionKind::Close => (easing::accelerate(t), 0.),
+        };
         let left = self.duration_ms - elapsed as u32;
         Some(TransitionSample {
             progress,
-            outgoing: page && t < 0.5,
-            shade: if page {
-                0.90 * (1. - (2. * t - 1.).abs())
-            } else {
-                0.
-            },
-            next_ms: left.min(34 - elapsed as u32 % 34),
+            outgoing,
+            shade,
+            next_ms: left.min(easing::FRAME_MS - elapsed as u32 % easing::FRAME_MS),
         })
     }
 }
@@ -196,10 +207,15 @@ impl Scene {
         }
         let now = self.clock.millis;
         let mut offset_ms = 0;
-        if kind == TransitionKind::Page
-            && let Some(prior) = old.transition
-            && prior.kind == kind
-            && old.transition_origin.as_deref() == Some(self.page.as_str())
+        if let Some(prior) = old.transition
+            && match (kind, prior.kind) {
+                (TransitionKind::Page, TransitionKind::Page) => {
+                    old.transition_origin.as_deref() == Some(self.page.as_str())
+                }
+                (TransitionKind::Open, TransitionKind::Close)
+                | (TransitionKind::Close, TransitionKind::Open) => panel == prior.panel,
+                _ => false,
+            }
         {
             let remaining = u64::from(prior.duration_ms).saturating_sub(prior.elapsed(now));
             offset_ms = (remaining * u64::from(duration_ms) / u64::from(prior.duration_ms)) as u32;

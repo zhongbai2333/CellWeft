@@ -228,8 +228,20 @@ fn transitions_do_not_hide_buttons_or_leave_stale_text_after_switching() {
         let m = Metrics::touch(28, 18);
         let first = ui.render_at(&s, m, FrameTime::at(0));
         assert!(first.animated);
+        let continuous = matches!(effect, Effect::Fade | Effect::Slide);
+        assert_eq!(first.next_ms, Some(if continuous { 17 } else { 34 }));
+        let mid = ui.render_at(&s, m, FrameTime::at(100));
+        let halfway = mid.all_ink().find(|g| g.text == "海").cloned();
         let ready = ui.render_at(&s, m, FrameTime::at(200));
-        assert!(ready.all_ink().any(|g| g.text == "海"));
+        let end = ready.all_ink().find(|g| g.text == "海").unwrap();
+        match effect {
+            Effect::Slide => assert_eq!(halfway.unwrap().rect.x, end.rect.x + 4),
+            Effect::Fade => assert_eq!(
+                halfway.unwrap().color,
+                cellweft_core::animation::mix(ready.theme.background, end.color, 0.75)
+            ),
+            _ => {}
+        }
         assert!(!ready.animated);
         s.send(Action::Toggle).unwrap();
         let swapped = ui.render_at(&s, m, FrameTime::at(205));

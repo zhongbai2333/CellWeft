@@ -1,5 +1,5 @@
 //! First presentation of a live page. No route, dialog, timer or input target.
-use super::{Cells, Scene};
+use super::{Cells, Scene, easing};
 use serde::Serialize;
 
 /// A host animates the marked cells in its existing viewport. If the layout
@@ -18,7 +18,8 @@ pub struct EntranceCue {
 pub struct EntranceSample {
     /// Distance travelled from viewport center to the wordmark.
     pub travel: f32,
-    /// A temporary label leaves before the controls take its place.
+    /// Opacity of the wordmark itself. A temporary label also fades away
+    /// before the controls take its place.
     pub label_opacity: f32,
     /// Opacity of the rest of the live page.
     pub reveal: f32,
@@ -32,15 +33,20 @@ impl EntranceCue {
             return None;
         }
         let t = elapsed as f32 / self.duration_ms as f32;
-        let ease = |x: f32| {
-            let u = x.clamp(0., 1.);
-            u * u * (3. - 2. * u)
-        };
+        // 1/4 for the mark, 5/12 for its movement, 1/3 for the controls.
+        // The mark is fully opaque before leaving the center.
+        let light = (4. * t).min(1.);
+        let opacity = light * light * (3. - 2. * light);
+        let temporary = self.label.is_some();
         Some(EntranceSample {
-            travel: ease((t - 0.2) / 0.4),
-            label_opacity: 1. - ease((t - 0.4) / 0.2),
-            reveal: ease((t - 0.6) / 0.4),
-            next_ms: (self.duration_ms - elapsed as u32).min(34),
+            travel: easing::settle((12. * t - 3.) / 5.),
+            label_opacity: if temporary {
+                opacity * (1. - easing::accelerate(6. * t - 3.))
+            } else {
+                opacity
+            },
+            reveal: easing::decelerate(3. * t - 2.),
+            next_ms: (self.duration_ms - elapsed as u32).min(easing::FRAME_MS),
         })
     }
 }
@@ -123,8 +129,8 @@ impl Scene {
 
 #[cfg(feature = "motion")]
 impl crate::Session {
-    /// On a new terminal or browser surface, move the wordmark from the
-    /// center into place, then reveal the page. Zero (default) disables it.
+    /// On a new terminal or browser surface, fade in the wordmark at the
+    /// center, move it into place, then reveal the page. Zero disables it.
     /// The real page owns focus from the first frame.
     pub fn entrance(mut self, duration_ms: u32) -> Self {
         self.entrance_ms = duration_ms;

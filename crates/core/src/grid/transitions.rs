@@ -1,4 +1,4 @@
-use super::{Cells, Ink, Scene, timing::Source};
+use super::{Cells, Ink, Scene, easing, timing::Source};
 use crate::{
     Session, Value,
     animation::{Animation, Ease, mix},
@@ -92,12 +92,17 @@ impl Scene {
         }
     }
     pub(super) fn sample_transition(&mut self, rect: Cells, t: &mut Transition) -> Option<u64> {
-        let sample = Animation::new(t.effects.duration_ms)
-            .ease(Ease::Smooth)
-            .sample(
-                self.clock.millis.saturating_sub(t.start),
-                self.clock.reduced,
-            );
+        let mut clock = Animation::new(t.effects.duration_ms);
+        let continuous = |effect| matches!(effect, Effect::Fade | Effect::Slide);
+        if continuous(t.effects.enter)
+            || t.previous.is_some() && t.effects.exit.is_some_and(continuous)
+        {
+            clock = clock.interval(easing::FRAME_MS);
+        }
+        let sample = clock.sample(
+            self.clock.millis.saturating_sub(t.start),
+            self.clock.reduced,
+        );
         if sample.finished {
             self.ink.extend(t.current.runs.iter().cloned());
             t.previous = None;
@@ -126,6 +131,11 @@ impl Scene {
         if progress <= 0. {
             return;
         }
+        let progress = match effect {
+            Effect::Fade => easing::decelerate(progress),
+            Effect::Slide => easing::settle(progress),
+            _ => Ease::Smooth.apply(progress),
+        };
         let slide = if effect == Effect::Slide {
             ((1. - progress) * f32::from(rect.w.min(12))).round() as u16
         } else {

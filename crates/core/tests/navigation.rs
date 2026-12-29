@@ -825,6 +825,9 @@ fn navigation_only_fades_real_page_changes_and_reverses_from_current_brightness(
     assert_eq!(cue.kind, TransitionKind::Page);
     assert_eq!(cue.from_version, v);
     assert_eq!(cue.duration_ms, 272);
+    assert_eq!(cue.sample(98).unwrap().progress, 0.125);
+    assert_eq!(cue.sample(98).unwrap().shade, 0.225);
+    assert_eq!(cue.sample(234).unwrap().shade, 0.225);
     assert_eq!(cue.sample(166).unwrap().shade, 0.9);
     assert!(cue.sample(97).unwrap().outgoing);
     assert!(!cue.sample(166).unwrap().outgoing);

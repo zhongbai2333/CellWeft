@@ -107,7 +107,7 @@ fun CellWeftScreen(
         if (scene == null || !active) return@LaunchedEffect
         while (model.snapshot === scene && model.failure == null) {
             val due = scene.nextDelay ?: break
-            delay(due.coerceAtLeast(34))
+            delay(due.coerceAtLeast(17))
             model.animate(scene)
         }
     }

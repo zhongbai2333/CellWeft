@@ -426,7 +426,7 @@ fn mobile_navigation_sends_the_old_viewport_once_then_only_samples_alpha() {
     let page = timed(120, hit(&home, "field:open", None), false);
     assert_eq!(page["scene"]["page"], "report");
     assert_eq!(page["scene"]["focus"], "field:advanced");
-    assert_eq!(page["scene"]["next_ms"], 34);
+    assert_eq!(page["scene"]["next_ms"], 17);
     assert_eq!(page["fade"]["frame"]["outgoing"], true);
     assert!(
         page["fade"]["ink"]
@@ -443,12 +443,21 @@ fn mobile_navigation_sends_the_old_viewport_once_then_only_samples_alpha() {
             "op":"animate","handle":h,"metrics":m,"now_ms":ms,"version":page["scene"]["version"]
         }))
     };
+    let quarter = tick(188);
+    assert_eq!(quarter["damage"]["fade"]["progress"], 0.125);
+    assert!((quarter["damage"]["fade"]["shade"].as_f64().unwrap() - 0.225).abs() < 1e-6);
     let middle = tick(256);
     assert_eq!(middle["damage"]["fade"]["outgoing"], false);
     assert!(middle["damage"]["fade"]["shade"].as_f64().unwrap() >= 0.89);
     assert!(middle["damage"]["fade"].get("ink").is_none());
     assert_eq!(middle["damage"]["layers"], json!([]));
     assert!(middle.to_string().len() < 240);
+    let returning = tick(324);
+    assert_eq!(returning["damage"]["fade"]["progress"], 0.875);
+    assert_eq!(
+        returning["damage"]["fade"]["shade"],
+        quarter["damage"]["fade"]["shade"]
+    );
     let end = tick(392);
     assert!(end["damage"].get("fade").is_none());
     assert!(end["damage"]["next_ms"].is_null());
