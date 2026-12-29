@@ -11,7 +11,7 @@ const coarse = matchMedia('(any-pointer: coarse)');
 async function start() {
   await init();
   const initial = JSON.parse(cw_state(0));
-  const fade = transitions(terminal);
+  const fade = transitions(terminal, resize);
   app.style.fontSize = (initial.style?.text_scale ?? 100) + '%';
   document.title = initial.title + ' · ' + initial.brand;
   app.hidden = false;
@@ -449,13 +449,13 @@ async function start() {
     if (scene.dirty || pending() || scene.task) {e.preventDefault(); e.returnValue = '';}
   });
   let queued = false;
-  const resize = () => {
+  function resize() {
     fade.cancel();
     cancelContact();
     if (queued) return;
     queued = true;
     requestAnimationFrame(() => {queued=false; render('resize');});
-  };
+  }
   // System text size can change without a window resize or a visible nav.
   const observer = new ResizeObserver(() => {
     const next = metrics(app);
@@ -470,8 +470,6 @@ async function start() {
     dimensions.family = getComputedStyle(app).fontFamily;
     paintScene();
   });
-  addEventListener('resize',resize);
-  visualViewport?.addEventListener('resize',resize);
   coarse.addEventListener('change',resize);
   matchMedia('(forced-colors: active)').addEventListener('change',resize);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change',resize);

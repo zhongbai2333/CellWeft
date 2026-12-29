@@ -170,7 +170,8 @@ async function firstPresentation(browser, url) {
       const target = {x:2,y:1,w:6,h:1};
       const scene = {version:1,cols:40,rows:15,page:'dock',theme:{background:0x10161c,line:0x647688},
         entrance:{target,duration_ms:408},ink:[{...target,color:0xfedcba}]};
-      const fade = transitions(terminal);
+      window.resizes = 0;
+      const fade = transitions(terminal,() => ++window.resizes);
       window.begin = () => fade.capture(null,scene,unit)?.();
       let previous = scene;
       window.popup = kind => {
@@ -198,6 +199,12 @@ async function firstPresentation(browser, url) {
     assert.ok(start.center);
     assert.deepEqual([start.ink,start.hidden,start.pointer],[255,'true','none']);
     assert.equal(start.markOpacity,0);
+    await page.evaluate(() => {
+      dispatchEvent(new Event('resize'));
+      window.visualViewport?.dispatchEvent(new Event('resize'));
+    });
+    assert.equal(await page.evaluate(() => window.resizes),0);
+    assert.deepEqual(await sample(),start);
     await page.clock.runFor(51);
     const lit = await sample();
     assert.ok(lit.center && lit.markOpacity > .35 && lit.markOpacity < .56 && lit.opacity === 1);
@@ -227,6 +234,14 @@ async function firstPresentation(browser, url) {
     assert.ok(Math.abs(1 - dim - reversed) < .14);
     await page.clock.runFor(65);
     assert.equal(await page.locator('.cw-transition').count(),0);
+    await page.evaluate(() => {
+      window.resized = new Promise(resolve => addEventListener('resize',() => resolve(),{once:true}));
+      window.popup('open');
+    });
+    await page.setViewportSize({width:720,height:640});
+    await page.evaluate(() => window.resized);
+    assert.equal(await page.locator('.cw-transition').count(),0);
+    assert.equal(await page.evaluate(() => window.resizes),1);
   } finally { await end(); }
 }
 

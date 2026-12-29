@@ -112,6 +112,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 自建 Web 宿主沿用下方的 `capture` 调用顺序。首帧的 `Scene::entrance()` 描述字标位置和时长，浏览器在本地绘制，服务端无需为此轮询。终端用 `Grid::draw_at` 和 `Grid::next_ms` 驱动。两者均不复制输入控件或无障碍节点。
 
+可用 `transitions(terminal, reflow)` 注册视口变化回调。尺寸、缩放或像素密度真的改变时，先结束动画再调用 `reflow`。浏览器在首次绘制后可能补发相同尺寸的通知，无需再单独监听这两个视口的 `resize`。若另用 `ResizeObserver` 监测字号，请先比较 `metrics(app)` 与上次布局的值，避免首次通知打断入场。
+
 ### 重建动态页面
 
 列表结构改变时，如果需要用新 `Session` 替换旧会话，在新会话加载配置和恢复书签之后调用 `next.continue_transitions_from(&previous)`。这只在应用标识一致时延续视觉关联，旧事件仍会失效。切换用户、重新登录、换标签或加载其他文档时应创建独立会话。

@@ -323,7 +323,7 @@ export function flashBar(terminal, scene, unit) {
 // Capture only the visible, decorative ink before replacing a page. A host
 // calls the returned function after restoring scroll and painting the new ink.
 // One local clock, no duplicated controls, focus, live regions or frame RPCs.
-export function transitions(terminal) {
+export function transitions(terminal, onResize) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   // Match the Rust transition samples. The clock itself stays reversible.
   const clamp = t => Math.max(0,Math.min(1,t));
@@ -495,7 +495,20 @@ export function transitions(terminal) {
   for (const media of [reduced,forced]) media.addEventListener('change',cancel);
   document.addEventListener('visibilitychange',cancel);
   addEventListener('pagehide',cancel);
-  addEventListener('resize',cancel);
-  window.visualViewport?.addEventListener('resize',cancel);
+  // Mobile browsers can deliver the initial layout and visual viewport
+  // notifications after the first paint. Neither one implies a size change.
+  const view = window.visualViewport;
+  const geometry = () => [innerWidth,innerHeight,devicePixelRatio,
+    view?.width,view?.height,view?.scale].join('/');
+  let size = geometry();
+  function resize() {
+    const next = geometry();
+    if (next === size) return;
+    size = next;
+    cancel();
+    onResize?.();
+  }
+  addEventListener('resize',resize);
+  view?.addEventListener('resize',resize);
   return {capture,cancel};
 }
