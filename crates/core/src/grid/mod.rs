@@ -7,7 +7,9 @@ mod extensions;
 pub use extensions::Painter;
 #[cfg(feature = "motion")]
 mod animation;
+mod entrance;
 mod navigation;
+pub use entrance::{EntranceCue, EntranceSample};
 mod timing;
 #[cfg(any(feature = "overlays", feature = "motion"))]
 mod window;
@@ -225,6 +227,12 @@ impl Region {
 /// terminal clips it. The scrollable interval is [start, end).
 #[derive(Debug, Serialize)]
 pub struct Scene {
+    #[cfg(feature = "motion")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    entrance: Option<EntranceCue>,
+    #[cfg(feature = "motion")]
+    #[serde(skip)]
+    wordmark: Option<Cells>,
     #[cfg(feature = "motion")]
     #[serde(skip_serializing_if = "Option::is_none")]
     transition: Option<TransitionCue>,

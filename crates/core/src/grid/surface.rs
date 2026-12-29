@@ -119,6 +119,12 @@ impl Surface {
         }
         let previous = self.current.as_ref().filter(|old| !old.clock.is_snapshot());
         let mut doc = Scene::build(s, metrics, time, tty, editing, previous, self.scroll);
+        // A new owner, navigation or invalidation never restarts an entrance.
+        // A terminal can repaint a live page while it is still arriving.
+        #[cfg(feature = "motion")]
+        if !window {
+            doc.present_entrance(s, self.version == 0, previous);
+        }
         #[cfg(feature = "overlays")]
         self.flash.present(&mut doc, s, time.millis, self.scroll);
         // Dismissing a toolbar dialog returns to its trigger. Following a

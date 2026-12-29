@@ -58,6 +58,7 @@ pub struct Grid {
     next_ms: Option<u32>,
     surface: Surface,
     fade: fade::Fade,
+    entered: bool,
     text_offset: usize,
     text_max: usize,
     popup_scroll: bool,
@@ -93,6 +94,7 @@ impl Grid {
     /// Directional navigation through wrapped read-only panels is local to
     /// a particular viewport. Other keys go straight to the shared adapter.
     pub fn key(&mut self, s: &mut Session, input: &mut Input, key: Key) -> Result<Signal, Reject> {
+        self.entered = true;
         self.contact = None;
         self.hover = None;
         input.bind(s)?;
@@ -151,6 +153,7 @@ impl Grid {
     }
     /// Drop retained pixels as well as gestures when leaving this surface.
     pub fn suspend(&mut self) {
+        self.entered = true;
         self.fade = fade::Fade::default();
         self.surface.invalidate();
         self.invalidate();
@@ -219,6 +222,7 @@ impl Grid {
     /// A touch is provisional until release. Repaints may happen during the
     /// gesture. Only activate a target still under the finger on release.
     pub fn touch_start(&mut self, x: u16, y: u16) {
+        self.entered = true;
         self.hover = None;
         self.contact = Some(Contact {
             x,
@@ -282,6 +286,7 @@ impl Grid {
             return Err(Reject::Stale);
         }
         input.bind(s)?;
+        self.entered = true;
         self.manual = false;
         let Some(hit) = self
             .hits
@@ -601,6 +606,25 @@ impl Grid {
             self.contact = None;
         } else {
             self.feedback(f, scene.feedback);
+        }
+        // The target buffer, editor, hit map and accessibility tree already
+        // belong to the live page. Only the terminal's outgoing pixels change.
+        if !self.entered
+            && !input.in_text()
+            && let Some(cue) = scene.entrance()
+            && let Some(frame) = time.and_then(|t| cue.sample(t.millis))
+            && let Some(y) = if cue.label.is_some() {
+                Some(view.y + cue.target.y as u16)
+            } else {
+                map(cue.target.y)
+                    .filter(|y| map(cue.target.end() - 1) == Some(*y + (cue.target.h - 1) as u16))
+            }
+        {
+            fade::entrance(f.buffer_mut(), scene, cue, frame, y);
+            self.animated = true;
+            self.next_ms = Some(self.next_ms.unwrap_or(u32::MAX).min(frame.next_ms));
+        } else {
+            self.entered = true;
         }
         self.surface = surface;
     }

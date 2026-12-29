@@ -247,6 +247,8 @@ enum CommandHandler {
 
 pub struct Session {
     #[cfg(feature = "motion")]
+    pub(crate) entrance_ms: u32,
+    #[cfg(feature = "motion")]
     pub(crate) transitions: Option<(crate::grid::Transitions, SessionToken)>,
     #[cfg(feature = "overlays")]
     pub(crate) overlay_style: Option<crate::OverlayStyle>,
@@ -328,6 +330,8 @@ impl Session {
             overlay_style: None,
             #[cfg(feature = "motion")]
             transitions: None,
+            #[cfg(feature = "motion")]
+            entrance_ms: 0,
             #[cfg(feature = "overlays")]
             toast: None,
             #[cfg(feature = "components")]

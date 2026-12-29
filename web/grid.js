@@ -325,18 +325,88 @@ export function flashBar(terminal, scene, unit) {
 // One local clock, no duplicated controls, focus, live regions or frame RPCs.
 export function transitions(terminal) {
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let running;
+  let running, first = true;
   function cancel() {
     if (!running) return;
     cancelAnimationFrame(running.frame);
+    running.input?.abort();
     running.layer.remove();
     running.pixels.width = running.pixels.height = 0;
     running = undefined;
   }
   const disabled = () => document.hidden || reduced.matches || forced.matches ||
     (window.visualViewport && visualViewport.scale !== 1);
-  function capture(before, scene, {cw,rh}) {
+  // The page, including focus and hit targets, is live underneath. Copy
+  // only the wordmark from the freshly painted tiles, never the whole page.
+  function enter(scene, {cw,rh,font,family}) {
+    if (disabled() || running) return;
+    const {target:p, label, duration_ms:duration} = scene.entrance;
+    const bounds = terminal.getBoundingClientRect();
+    const x = bounds.left+p.x*cw, y = bounds.top+p.y*rh;
+    const width = p.w*cw, height = p.h*rh;
+    if (!duration || !width || !height || x<0 || y<0 ||
+        x+width>innerWidth || y+height>innerHeight) return;
+    const scale = Math.min(devicePixelRatio, 4096/Math.max(width,height),
+      Math.sqrt(4194304/(width*height)));
+    const pixels = document.createElement('canvas');
+    pixels.width = Math.ceil(width*scale);
+    pixels.height = Math.ceil(height*scale);
+    const ctx = pixels.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(scale,scale);
+    if (label) {
+      ctx.fillStyle = rgb(scene.theme.accent);
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold ' + font + 'px ' + family;
+      ctx.fillText(label,width/2,height/2,width);
+    } else {
+      for (const tile of terminal.querySelectorAll('.ink:not(.cw-flash) > canvas')) {
+        const r = tile.getBoundingClientRect();
+        if (!tile.width || !tile.height || r.right<=x || r.left>=x+width ||
+            r.bottom<=y || r.top>=y+height) continue;
+        ctx.drawImage(tile,r.left-x,r.top-y,r.width,r.height);
+      }
+    }
+    const layer = document.createElement('div');
+    layer.setAttribute('aria-hidden','true');
+    layer.className = 'cw-entrance';
+    Object.assign(layer.style, {position:'fixed',inset:0,zIndex:4,pointerEvents:'none',
+      background:rgb(scene.theme.background)});
+    layer.append(pixels);
+    terminal.append(layer);
+    // Stable scrollbar gutters can offset the fixed layer from the
+    // viewport. Anchor against its actual origin, just like the source tile.
+    const origin = layer.getBoundingClientRect();
+    Object.assign(pixels.style, {position:'absolute',left:(x-origin.left)+'px',top:(y-origin.top)+'px',
+      width:width+'px',height:height+'px'});
+    const input = new AbortController();
+    for (const name of ['keydown','pointerdown','wheel','paste','scroll'])
+      addEventListener(name,cancel,{capture:true,passive:true,signal:input.signal});
+    running = {layer,pixels,input};
+    const start = performance.now();
+    function ease(t) {
+      const u = Math.max(0,Math.min(t,1));
+      return u*u*(3-2*u);
+    }
+    function tick() {
+      const t = (performance.now()-start)/duration;
+      if (t >= 1 || disabled()) { cancel(); return; }
+      const left = 1-ease((t-.2)/.4);
+      const dx = ((innerWidth-width)/2-x)*left, dy = ((innerHeight-height)/2-y)*left;
+      pixels.style.transform = 'translate('+dx+'px,'+dy+'px)';
+      if (label) pixels.style.opacity = 1-ease((t-.4)/.2);
+      layer.style.opacity = 1-ease((t-.6)/.4);
+      running.frame = requestAnimationFrame(tick);
+    }
+    tick();
+  }
+  function capture(before, scene, unit) {
+    const {cw,rh} = unit;
+    const initial = first;
+    first = false;
     if (disabled()) { cancel(); return; }
+    if (initial && !before && scene.entrance) return () => enter(scene,unit);
     if (before?.version === scene.version) return;
     const old = running;
     cancel();

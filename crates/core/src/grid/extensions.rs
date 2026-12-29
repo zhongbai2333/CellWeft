@@ -99,6 +99,24 @@ impl<'a> Painter<'a> {
             self.scene.write(r, text, color & 0xffffff, bold, align);
         }
     }
+    /// Draw a centered, static wordmark. On the first frame of a session
+    /// with an entrance, these cells are also the destination of the mark.
+    #[cfg(feature = "motion")]
+    pub fn wordmark(&mut self, y: usize, text: &str) {
+        let h = text.lines().count().min(self.height().saturating_sub(y));
+        let width = text.lines().map(str::width).max().unwrap_or_default();
+        if h == 0 || width == 0 {
+            return;
+        }
+        let row = Cells::new(0, y, self.width(), h);
+        for (i, line) in text.lines().take(h).enumerate() {
+            self.write(row.line(i), line, self.theme().accent, true, Align::Center);
+        }
+        if width <= usize::from(row.w) && h == text.lines().count() && self.field.is_none() {
+            let rect = row.sub((row.w - width as u16) / 2, width as u16);
+            self.scene.wordmark = self.clip(rect);
+        }
+    }
     /// Bind and paint an ordinary action in a single step. A rejected
     /// target paints nothing. The visual caption and accessible label are
     /// independent, so a compact sign can still have a precise spoken name.

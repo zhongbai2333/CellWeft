@@ -150,4 +150,58 @@ async function localTransitions(browser, url) {
   } finally { await end(); }
 }
 
-module.exports = {pageHistory, independentWork, localTransitions};
+async function firstPresentation(browser, url) {
+  const {page,end} = await pageFor(browser,url,{reducedMotion:'no-preference',deviceScaleFactor:2});
+  try {
+    // Exercise the standalone renderer with a real tile, including the
+    // stable scrollbar gutter. No second form, route or frame requests.
+    await page.route(url+'/first.html', route => route.fulfill({
+      contentType:'text/html', body:'<!doctype html><link rel="stylesheet" href="./styles.css">'+
+        '<main id="terminal" style="width:400px;height:360px"><div class="ink"></div><input></main>'
+    }));
+    const epoch = new Date('2026-01-01T12:00:00Z');
+    await page.clock.install({time:epoch});
+    await page.goto(url+'/first.html');
+    await page.clock.pauseAt(new Date(epoch.getTime()+10000));
+    await page.evaluate(async () => {
+      const {paint,transitions} = await import('./grid.js');
+      const terminal = document.querySelector('#terminal');
+      const unit = {cw:10,rh:24,font:16};
+      const target = {x:2,y:1,w:6,h:1};
+      const scene = {version:1,cols:40,rows:15,theme:{background:0x10161c},
+        entrance:{target,duration_ms:340},ink:[{...target,color:0xfedcba}]};
+      const fade = transitions(terminal);
+      window.begin = () => fade.capture(null,scene,unit)?.();
+      paint(terminal.firstElementChild,scene,unit);
+      terminal.querySelector('input').focus();
+      window.begin();
+    });
+    const sample = () => page.evaluate(() => {
+      const el = document.querySelector('.cw-entrance');
+      if (!el) return null;
+      const mark = el.querySelector('canvas');
+      const r = mark.getBoundingClientRect(), origin = el.parentElement.getBoundingClientRect();
+      return {center:Math.abs(2*r.x+r.width-innerWidth)<1 && Math.abs(2*r.y+r.height-innerHeight)<1,
+        left:r.x-origin.x,top:r.y-origin.y,opacity:+el.style.opacity,
+        ink:mark.getContext('2d').getImageData(5,5,1,1).data[3],
+        hidden:el.getAttribute('aria-hidden'),pointer:getComputedStyle(el).pointerEvents};
+    });
+    const start = await sample();
+    assert.ok(start.center);
+    assert.deepEqual([start.ink,start.hidden,start.pointer],[255,'true','none']);
+    await page.clock.runFor(136);
+    const moving = await sample();
+    assert.ok(moving.top < start.top && moving.top > 24 && moving.opacity === 1);
+    await page.clock.runFor(136);
+    const landed = await sample();
+    assert.ok(Math.abs(landed.left-20)<1 && Math.abs(landed.top-24)<1);
+    assert.ok(landed.opacity>0 && landed.opacity<1);
+    await page.keyboard.press('a');
+    assert.equal(await sample(),null);
+    assert.equal(await page.locator('input').inputValue(),'a');
+    await page.evaluate(() => window.begin());
+    assert.equal(await sample(),null);
+  } finally { await end(); }
+}
+
+module.exports = {pageHistory, independentWork, localTransitions, firstPresentation};

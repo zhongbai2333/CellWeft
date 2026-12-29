@@ -78,6 +78,10 @@ impl Scene {
             #[cfg(feature = "motion")]
             transition: None,
             #[cfg(feature = "motion")]
+            entrance: None,
+            #[cfg(feature = "motion")]
+            wordmark: None,
+            #[cfg(feature = "motion")]
             transition_origin: None,
             #[cfg(feature = "motion")]
             window_fade: None,
@@ -318,6 +322,16 @@ impl Scene {
                 let title = if inline_status && let Some(field) = s.form().current() {
                     format!("{}{mark}", field.label)
                 } else if name.width() <= usize::from(header.w) {
+                    #[cfg(feature = "motion")]
+                    if s.entrance_ms > 0 && wordmark.width() > 0 {
+                        let inset = if logo.is_empty() { 0 } else { logo.width() + 2 };
+                        self.wordmark = Some(Cells::new(
+                            header.x + inset as u16,
+                            header.y + (header.h - 1) / 2,
+                            wordmark.width() as u16,
+                            1,
+                        ));
+                    }
                     name
                 } else {
                     format!("{}{mark}", s.title())

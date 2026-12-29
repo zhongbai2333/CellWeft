@@ -170,6 +170,13 @@ impl Scene {
     pub(super) fn advance(&mut self, time: FrameTime) {
         let now = time.millis.max(self.clock.millis);
         self.clock.millis = now;
+        #[cfg(feature = "motion")]
+        if self
+            .entrance()
+            .is_some_and(|cue| !self.terminal_host || cue.sample(now).is_none())
+        {
+            self.entrance = None;
+        }
         let mut layers = std::mem::take(&mut self.layers);
         let mut deadline = None;
         for layer in &mut layers {

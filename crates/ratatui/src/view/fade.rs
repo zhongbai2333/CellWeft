@@ -1,8 +1,11 @@
 //! Only viewport pixels are retained. Keep the undimmed destination so a
 //! reversal never blends an already shaded frame or resurrects its hit map.
 use super::{FrameTime, Scene, rgb};
-use cellweft_core::grid::{TransitionKind, TransitionSample};
-use ratatui::{buffer::Buffer, style::Color};
+use cellweft_core::grid::{EntranceCue, EntranceSample, TransitionKind, TransitionSample};
+use ratatui::{
+    buffer::Buffer,
+    style::{Color, Modifier, Style},
+};
 
 #[derive(Default)]
 pub(super) struct Fade {
@@ -105,6 +108,63 @@ impl Fade {
             }
         }
         Some(frame)
+    }
+}
+
+/// Take the mark from this frame, without keeping another viewport or
+/// introducing a second layout. Even the first key acts on the live page.
+pub(super) fn entrance(
+    buf: &mut Buffer,
+    scene: &Scene,
+    cue: &EntranceCue,
+    frame: EntranceSample,
+    y: u16,
+) {
+    let view = buf.area;
+    let mark = cue.target;
+    let (w, h) = (mark.w, mark.h as u16);
+    let x = view.x + mark.x;
+    let bg = rgb(scene.theme.background);
+    if frame.reveal > 0. {
+        for row in view.y..view.bottom() {
+            for col in view.x..view.right() {
+                if cue.label.is_none() && (y..y + h).contains(&row) && (x..x + w).contains(&col) {
+                    continue;
+                }
+                let cell = &mut buf[(col, row)];
+                cell.fg = mix(bg, cell.fg, frame.reveal);
+                cell.bg = mix(bg, cell.bg, frame.reveal);
+            }
+        }
+        return;
+    }
+    let travel = |start: u16, end: u16| {
+        (f32::from(start) + (f32::from(end) - f32::from(start)) * frame.travel).round() as u16
+    };
+    let left = travel(view.x + (view.width - w) / 2, x);
+    let top = travel(view.y + (view.height - h) / 2, y);
+    let mut pixels = Vec::new();
+    if cue.label.is_none() {
+        pixels.reserve(usize::from(w) * usize::from(h));
+        for row in y..y + h {
+            let i = buf.index_of(x, row);
+            pixels.extend_from_slice(&buf.content[i..i + usize::from(w)]);
+        }
+    }
+    for cell in &mut buf.content {
+        cell.reset();
+        cell.bg = bg;
+    }
+    if let Some(label) = &cue.label {
+        let style = Style::default()
+            .fg(mix(bg, rgb(scene.theme.accent), frame.label_opacity))
+            .add_modifier(Modifier::BOLD);
+        buf.set_stringn(left, top, label, w.into(), style);
+    } else {
+        for (j, line) in pixels.chunks_exact(usize::from(w)).enumerate() {
+            let i = buf.index_of(left, top + j as u16);
+            buf.content[i..i + line.len()].clone_from_slice(line);
+        }
     }
 }
 
