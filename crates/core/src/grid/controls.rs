@@ -424,6 +424,9 @@ impl Scene {
                 self.strong(inside.sub(0, 1), &left.to_string(), ink);
                 self.strong(inside.tail(1), &right.to_string(), ink);
                 let text = inside.skip(pad).sub(0, width);
+                if self.terminal_host && selected {
+                    self.terminal_entry = Some(text);
+                }
                 if visible.is_empty() {
                     for (line, part) in label.iter().enumerate() {
                         let band = if label.len() == 1 {
@@ -843,7 +846,7 @@ impl Scene {
                     } else {
                         &visible
                     };
-                    self.framed(
+                    let entry = self.framed(
                         primary.rect,
                         caption,
                         cues.editor,
@@ -857,6 +860,9 @@ impl Scene {
                         },
                         true,
                     );
+                    if self.terminal_host && selected {
+                        self.terminal_entry = Some(entry);
+                    }
                     self.nodes.push(primary);
                     self.adjust(plus, field, true, *current >= *max, cues);
                 }
@@ -933,7 +939,10 @@ impl Scene {
                     match &field.control {
                         Control::Text { .. } => {
                             self.fill_control(value, 1, theme.surface);
-                            self.framed(value, &display, cues.editor, ink, false);
+                            let entry = self.framed(value, &display, cues.editor, ink, false);
+                            if self.terminal_host && selected {
+                                self.terminal_entry = Some(entry);
+                            }
                         }
                         Control::Button if symbols.action == crate::Symbols::default().action => {
                             self.keycap(value, "执行", cues, false, ink);

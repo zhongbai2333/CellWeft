@@ -120,6 +120,7 @@ impl Scene {
             next_ms: None,
             identity: s.view_token().clone(),
             terminal_host: tty,
+            terminal_entry: None,
             #[cfg(feature = "components")]
             body_bottom: 0,
             clock,

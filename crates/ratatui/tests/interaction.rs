@@ -588,8 +588,14 @@ fn tall_controls_keep_their_ink_cursor_and_clicks_on_the_same_field() {
         term.draw(|f| grid.draw(f, &s, &input, 0)).unwrap();
         let caret = term.get_cursor_position().unwrap();
         let buffer = term.backend().buffer();
-        assert_eq!(caret.y, middle);
-        assert_eq!(find(buffer, "雨").1, middle);
+        assert_eq!((caret.x, caret.y), (x + 3, middle));
+        assert_eq!(find(buffer, "雨"), (x, middle));
+        for token in [">", "名", "│"] {
+            let pos = find(&idle, token);
+            assert_eq!(idle[pos], buffer[pos]);
+        }
+        assert_eq!(buffer[(x, first)].bg, idle[(x, first)].bg);
+        assert_eq!(buffer[(x, last)].bg, idle[(x, last)].bg);
         assert!(!buffer.content.iter().any(|cell| cell.symbol() == "读"));
         input.key(&mut s, Key::Escape).unwrap();
         assert_eq!(

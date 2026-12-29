@@ -38,6 +38,7 @@ impl Scene {
 
     /// Keep both edges even if the inner text needs ellipsizing. Numeric
     /// values prefer a snug frame; text entries use the entire available line.
+    /// Return the caption area so inline editing uses the same layout.
     pub(super) fn framed(
         &mut self,
         r: Cells,
@@ -45,10 +46,10 @@ impl Scene {
         edges: [char; 2],
         color: u32,
         snug: bool,
-    ) {
+    ) -> Cells {
         if r.w < 3 {
             self.center(r, text, color);
-            return;
+            return r;
         }
         let width = if snug {
             (text.width() + 4).min(r.w.into()) as u16
@@ -68,9 +69,12 @@ impl Scene {
         let center = span.sub(1, width - 2);
         if snug {
             self.center(center, text, color);
+            center
         } else {
             let inset = u16::from(width >= 7 && text.width() + 4 <= usize::from(width));
-            self.put(center.skip(inset), text, color);
+            let caption = center.skip(inset);
+            self.put(caption, text, color);
+            caption
         }
     }
 

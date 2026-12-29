@@ -295,6 +295,8 @@ pub struct Scene {
     identity: crate::SessionToken,
     #[serde(skip)]
     terminal_host: bool,
+    #[serde(skip)]
+    terminal_entry: Option<Cells>,
     #[cfg(feature = "components")]
     #[serde(skip)]
     body_bottom: usize,
@@ -367,6 +369,13 @@ impl Scene {
     }
     pub fn matches_viewport(&self, metrics: Metrics) -> bool {
         self.metrics == metrics.normalized()
+    }
+
+    /// Value cells for the focused inline terminal editor. The interactive
+    /// region may also include a label, focus marker, padding and frame.
+    /// Window hosts mount their own editor instead.
+    pub fn terminal_entry(&self) -> Option<Cells> {
+        self.terminal_entry
     }
 
     pub fn region(&self, id: &str) -> Option<&Region> {

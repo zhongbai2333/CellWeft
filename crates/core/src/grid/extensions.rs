@@ -139,8 +139,11 @@ impl<'a> Painter<'a> {
         } else {
             self.cues.button
         };
-        self.scene.framed(span, text, edges, fg, true);
+        let caption = self.scene.framed(span, text, edges, fg, true);
         if focus {
+            if self.scene.terminal_host {
+                self.scene.terminal_entry = entry.then_some(caption);
+            }
             self.focus_ink = Some((self.scene.nodes.len() - 1, start..self.scene.ink.len()));
         }
         true

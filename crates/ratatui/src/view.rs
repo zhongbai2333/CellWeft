@@ -21,7 +21,7 @@ enum Target {
     Track(Box<cellweft_core::grid::Region>),
     Press(Key),
     Scroll(isize),
-    Caret { id: Option<String> },
+    Caret { id: Option<String>, line: Rect },
 }
 
 struct Hit {
@@ -310,13 +310,15 @@ impl Grid {
                 self.scroll_text(*delta);
                 Ok(Signal::None)
             }
-            Target::Caret { id } => {
+            Target::Caret { id, line } => {
                 if let Some(id) = id
                     && input.editing().map(|p| p.0) != Some(id)
                 {
                     input.issue(s, Intent::on(id, Action::Activate))?;
                 }
-                input.place_caret(hit.rect.width, x - hit.rect.x, false);
+                // Padding and the label still belong to the full touch target.
+                let col = x.saturating_sub(line.x).min(line.width);
+                input.place_caret(line.width, col, false);
                 Ok(Signal::None)
             }
         }
@@ -400,6 +402,20 @@ impl Grid {
         if self.animated {
             self.next_ms = scene.next_ms;
         }
+        // Keep the cached scene intact. On Escape the next frame can paint
+        // the committed value again without a layout change.
+        let entry = if let Some((id, editor)) = input.editing() {
+            scene
+                .terminal_entry()
+                .filter(|_| s.form().focus_id() == Some(id))
+                .map(|area| (scene.focus.as_str(), Some(id), editor, area))
+        } else {
+            input.search().and_then(|editor| {
+                scene
+                    .region("search")
+                    .map(|node| ("search", None, editor, node.rect))
+            })
+        };
         let reading = matches!(scene.scope, "help" | "panel")
             || scene.scope == "main" && s.form().current().is_none();
         let bottom = scene.rows - scene.end;
@@ -419,9 +435,12 @@ impl Grid {
             self.offset
         } else {
             self.text_offset = 0;
-            let focused = scene.region(&scene.focus);
-            let line = focused.map_or(0, |r| r.rect.y.saturating_sub(scene.start));
-            let h = focused.map_or(1, |r| r.rect.h);
+            let focused = entry
+                .filter(|(target, ..)| *target == scene.focus)
+                .map(|(_, _, _, area)| area)
+                .or_else(|| scene.region(&scene.focus).map(|r| r.rect));
+            let line = focused.map_or(0, |r| r.y.saturating_sub(scene.start));
+            let h = focused.map_or(1, |r| r.h);
             let old = if scene.scope == "main" {
                 self.offset
             } else {
@@ -454,6 +473,12 @@ impl Grid {
         };
         for ink in scene.all_ink() {
             let r = ink.rect;
+            // Omit only the committed text or wrapped placeholder. Fills,
+            // markers, labels and both frame edges use the normal paint pass.
+            if !ink.text.is_empty() && entry.is_some_and(|(_, _, _, area)| area.contains(r.x, r.y))
+            {
+                continue;
+            }
             for line in r.y..r.end() {
                 if !ink.text.is_empty() && line != r.y + (r.h - 1) / 2 {
                     continue;
@@ -480,24 +505,23 @@ impl Grid {
                 .take_while(|dy| map(first + dy) == Some(y + *dy as u16))
                 .count() as u16;
             let rect = Rect::new(view.x + r.x, y, r.w, height);
-            let editor = if node.id == "search" {
-                input.search().map(|e| (None, e))
-            } else {
-                input
-                    .editing()
-                    .filter(|(id, _)| node.id.strip_prefix("field:") == Some(*id))
-                    .map(|(id, e)| (Some(id.to_owned()), e))
-            };
-            if let Some((id, editor)) = editor {
-                // An editor replaces the whole idle surface, including a
-                // wrapped prompt. Keep the caret on the same row as the ink.
-                f.render_widget(Clear, rect);
-                paint(f, rect, t.foreground, t.background);
-                let middle = (r.y + (r.h - 1) / 2).clamp(first, first + usize::from(height) - 1);
-                edit_line(f, row(rect, (middle - first) as u16), editor, t);
+            if let Some((_, id, editor, area)) = entry.filter(|(target, ..)| *target == node.id) {
+                let middle =
+                    (area.y + (area.h - 1) / 2).clamp(first, first + usize::from(height) - 1);
+                let mut line = Rect::new(view.x + area.x, y + (middle - first) as u16, area.w, 1);
+                if node.role == "spinbutton"
+                    && let Some(Control::Stepper { unit, .. }) =
+                        s.form().current().map(|field| &field.control)
+                {
+                    line = number_line(f, line, editor, unit, t);
+                }
+                edit_line(f, line, editor, t);
                 self.hits.push(Hit {
                     rect,
-                    target: Target::Caret { id },
+                    target: Target::Caret {
+                        id: id.map(str::to_owned),
+                        line,
+                    },
                 });
             } else if node.disabled {
                 continue;
@@ -791,6 +815,21 @@ fn strong(f: &mut Frame, a: Rect, s: &str, color: u32) {
         a,
     );
 }
+// Keep the unit outside the editable number when there is space for the
+// caret. On narrow fields the number gets priority over a suffix.
+fn number_line(f: &mut Frame, a: Rect, editor: &Editor, unit: &str, t: &Theme) -> Rect {
+    let width = usize::from(a.width);
+    let digits = editor.text().width();
+    let suffix = unit.width();
+    if suffix == 0 || digits + suffix >= width {
+        return skip(a, u16::from(digits + 2 <= width));
+    }
+    let pad = ((width - digits - suffix - 1) / 2) as u16;
+    let caption = tail(a, suffix as u16 + pad);
+    strong(f, caption, unit, t.foreground);
+    Rect::new(a.x + pad, a.y, caption.x - a.x - pad, 1)
+}
+
 fn edit_line(f: &mut Frame, a: Rect, editor: &Editor, t: &Theme) {
     let w = editor.window(a.width);
     put(f, a, w.before, t.foreground);
