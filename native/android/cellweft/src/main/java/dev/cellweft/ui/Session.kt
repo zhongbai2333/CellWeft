@@ -11,6 +11,7 @@ import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.ViewModel
 import org.json.JSONObject
 import java.io.File
+import kotlin.math.roundToInt
 
 internal object NativeBridge {
     init { System.loadLibrary("cellweft_mobile") }
@@ -69,6 +70,12 @@ internal class PaintLayer(source: JSONObject) : Cells(source) {
     var ink by mutableStateOf(source.items("ink", ::Ink))
 }
 
+internal class Flash(source: JSONObject) : Cells(source) {
+    val serial = source.getLong("serial")
+    val expiresAt = source.getLong("remaining_ms").takeIf { it > 0 }?.plus(SystemClock.uptimeMillis())
+    val ink = source.items("ink", ::Ink)
+}
+
 private fun JSONObject.nextDelay() = optLong("next_ms", -1).takeIf { it > 0 }
 
 internal class Page(source: JSONObject) {
@@ -85,6 +92,8 @@ internal class Page(source: JSONObject) {
     val hover = Color((feedback?.optInt(0) ?: theme.getInt("accent")) or 0xff000000.toInt())
     val pressed = Color((feedback?.optInt(1) ?: theme.getInt("warning")) or 0xff000000.toInt())
     val notice = source.getJSONObject("notice")
+    val statusError = source.optBoolean("status_error")
+    val flash = source.optJSONObject("flash")?.let(::Flash)
     val focus = source.getString("focus")
     val ticket = source.optJSONObject("task")?.getLong("ticket")
     val layers = if (source.has("layers")) source.items("layers", ::PaintLayer) else emptyList()
@@ -160,6 +169,7 @@ internal class Session(page: String, directory: File?) : ViewModel() {
         val old = snapshot
         val result = request("frame", "metrics" to size.encode(),
             "now_ms" to SystemClock.uptimeMillis(), "reduced" to reduced,
+            "scroll_row" to old?.takeIf { it.scope == "main" }?.let { scrollRows[it.route]?.roundToInt() },
             "event" to event, "ticket" to ticket) ?: return
         val next = Page(result.getJSONObject("scene"))
         snapshot = next
@@ -172,12 +182,13 @@ internal class Session(page: String, directory: File?) : ViewModel() {
         val op = event?.optString("id")
         val returning = next.scope == "main" && old != null &&
             (old.scope != next.scope || old.route != next.route || op == "key:back" || op == "back")
-        val invalidField = op != null && next.notice.getBoolean("error") &&
+        val invalidField = op != null && next.flash == null && next.statusError &&
             old?.notice?.optLong("serial") != next.notice.optLong("serial") &&
             next.nodes.any { it.id == next.focus && it.invalid }
-        if (returning || invalidField || op?.startsWith("nav:") == true ||
+        val opening = old?.scope != next.scope && next.scope in listOf("popup", "choose", "splash")
+        if (returning || opening || invalidField || op?.startsWith("nav:") == true ||
             op in listOf("undo", "redo", "key:up", "key:down", "key:undo", "key:redo") ||
-            op in listOf("save","key:save") && next.notice.getBoolean("error") ||
+            op in listOf("save","key:save") && next.statusError ||
             next.scope == "edit" && effect == "rejected") {
             jump = Jump(next.focus, ++serial)
         }

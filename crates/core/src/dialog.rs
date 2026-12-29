@@ -3,6 +3,10 @@ use serde::Serialize;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DialogKind {
+    #[cfg(feature = "overlays")]
+    Popup,
+    #[cfg(feature = "overlays")]
+    Splash,
     Tasks,
     Task,
     Records,
@@ -16,6 +20,8 @@ pub enum DialogKind {
 
 #[derive(Debug, Clone)]
 pub(crate) enum Decision {
+    #[cfg(feature = "overlays")]
+    Command(String),
     Send(Intent),
     Discard,
     Quit,
@@ -62,6 +68,12 @@ impl Entry {
 /// The underlying form keeps its focus while this scope owns interaction.
 #[derive(Debug, Serialize)]
 pub struct Dialog {
+    #[cfg(feature = "overlays")]
+    #[serde(skip)]
+    pub(crate) overlay: Option<crate::OverlayStyle>,
+    #[cfg(feature = "overlays")]
+    #[serde(skip)]
+    pub(crate) splash: Option<crate::Splash>,
     pub kind: DialogKind,
     #[serde(skip)]
     pub(crate) from_tasks: bool,
@@ -86,6 +98,10 @@ impl Dialog {
     ) -> Self {
         Self {
             kind,
+            #[cfg(feature = "overlays")]
+            overlay: None,
+            #[cfg(feature = "overlays")]
+            splash: None,
             from_tasks: false,
             ticket: None,
             title: title.into(),

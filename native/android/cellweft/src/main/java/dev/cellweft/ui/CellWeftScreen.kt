@@ -1,6 +1,7 @@
 package dev.cellweft.ui
 
 import android.graphics.Paint
+import android.os.SystemClock
 import android.view.ViewTreeObserver
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Canvas
@@ -133,6 +134,33 @@ fun CellWeftScreen(
         LaunchedEffect(model, unit.metrics) { model.resize(unit.metrics) }
         if (scene != null && scene.cols == unit.metrics.cols) {
             key(model, scene.route, scene.scope) { Document(model, scene, unit) }
+            scene.flash?.let { flash ->
+                key(model, flash.serial) { NoticeBar(scene, flash, unit) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoticeBar(scene: Page, flash: Flash, unit: GridUnit) {
+    val density = LocalDensity.current
+    var visible by remember { mutableStateOf((flash.expiresAt ?: Long.MAX_VALUE) > SystemClock.uptimeMillis()) }
+    LaunchedEffect(Unit) {
+        val end = flash.expiresAt ?: return@LaunchedEffect
+        delay((end - SystemClock.uptimeMillis()).coerceAtLeast(0))
+        visible = false
+    }
+    if (visible) {
+        Box(Modifier.width(with(density) { (scene.cols * unit.cell).toDp() })) {
+            val bounds = Modifier.absoluteOffset {
+                IntOffset(flash.x * unit.cell, flash.y * unit.line)
+            }.size(with(density) { (flash.width * unit.cell).toDp() },
+                   with(density) { (flash.height * unit.line).toDp() })
+                .testTag("cw-flash").semantics {
+                    liveRegion = if (scene.notice.getBoolean("error")) LiveRegionMode.Assertive else LiveRegionMode.Polite
+                    contentDescription = scene.notice.getString("text")
+                }
+            Glyphs(unit, 0, 0, flash.height, bounds) { flash.ink }
         }
     }
 }
@@ -176,6 +204,11 @@ private fun Document(model: Session, scene: Page, unit: GridUnit) {
     val initial = if (scene.scope == "main") model.scrollRows[scene.route] ?: 0f else 0f
     val scroll = rememberScrollState((initial * unit.line).roundToInt())
     val line by rememberUpdatedState(unit.line)
+    LaunchedEffect(model, scene.route, scene.scope, scroll) {
+        if (scene.scope == "main") {
+            snapshotFlow { scroll.value / line.toFloat() }.collect { model.scrollRows[scene.route] = it }
+        }
+    }
     DisposableEffect(model, scene.route, scene.scope, scroll) {
         onDispose {
             if (scene.scope == "main" && line > 0) model.scrollRows[scene.route] = scroll.value / line.toFloat()

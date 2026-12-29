@@ -68,7 +68,7 @@ def main():
     target = parser.add_mutually_exclusive_group()
     target.add_argument("--universal", action="store_true", help="macOS 双架构通用包")
     target.add_argument("--target", help="已配置编译器和链接器的 Rust 桌面目标")
-    parser.add_argument("--demo", choices=["studio", "gallery", "flow"], help="桌面示例的默认页面")
+    parser.add_argument("--demo", choices=["studio", "gallery", "flow", "layers"], help="桌面示例的默认页面")
     parser.add_argument("output", nargs="?", type=Path, help="输出目录，默认为项目下的 dist")
     args = parser.parse_args()
     if args.project and args.demo:

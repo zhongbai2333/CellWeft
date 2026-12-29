@@ -76,6 +76,11 @@ private struct MountedPage: View {
     }
 }
 
+private struct BodyPosition: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
 @MainActor
 private struct Document: View {
     @State private var baselines = GridBaselines()
@@ -83,6 +88,7 @@ private struct Document: View {
     let page: Page
     let grid: GridUnit
     @AccessibilityFocusState private var voiceFocus: String?
+    @State private var expired: UInt32?
 
     private func band(_ rows: Range<Int>) -> some View {
         let nodes = page.nodes.filter { rows.contains($0.y) }
@@ -117,18 +123,56 @@ private struct Document: View {
         ScrollViewReader { proxy in
             let end = page.rows - page.footer
             VStack(spacing: 0) {
-                ScrollView(.vertical) { band(0..<end) }
+                ScrollView(.vertical) {
+                    band(0..<end)
+                        .background {
+                            if page.scope == "main" {
+                                GeometryReader { geometry in
+                                    Color.clear.preference(key: BodyPosition.self,
+                                        value: -geometry.frame(in: .named("cw-scroll")).minY / grid.line)
+                                }
+                            }
+                        }
+                }
+                .coordinateSpace(name: "cw-scroll")
+                .onPreferenceChange(BodyPosition.self) { row in
+                    if page.scope == "main" && session.page === page {
+                        session.scrollRows[page.page ?? ""] = max(0, row)
+                    }
+                }
                 if page.footer > 0 { band(end..<page.rows).fixedSize() }
+            }
+            .overlay(alignment: .top) {
+                if let flash = page.flash, expired != flash.serial {
+                    let rect = grid.rect(flash)
+                    Glyphs(ink: flash.ink, grid: grid, rows: 0..<flash.h, left: 0, baselines: baselines)
+                        .frame(width: rect.width, height: rect.height)
+                        .offset(x: rect.midX - CGFloat(page.cols) * grid.cell / 2, y: rect.minY)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .task(id: page.flash?.serial) {
+                guard let flash = page.flash, flash.remainingMs > 0 else { return }
+                do { try await Task.sleep(for: .milliseconds(flash.remainingMs)) } catch { return }
+                if !Task.isCancelled { expired = flash.serial }
             }
             .scrollDismissesKeyboard(.interactively)
             .accessibilityAction(.escape) {
-                if page.scope != "main" || page.can_back == true { session.send("key:back") }
+                if page.scope != "main" || page.canBack == true { session.send("key:back") }
             }
             .task(id: session.jump) {
                 guard let id = session.jump else { return }
                 await Task.yield()
                 guard !Task.isCancelled, session.jump == id else { return }
-                proxy.scrollTo(id, anchor: id == "title" ? .top : .center)
+                var anchor: UnitPoint = id == "title" ? .top : .center
+                if let offset = session.restoreRow, let node = page.nodes.first(where: { $0.id == id }) {
+                    let room = max(1, grid.metrics.rows - page.footer - node.h)
+                    let position = (CGFloat(node.y) - offset) / CGFloat(room)
+                    anchor = UnitPoint(x: 0.5, y: min(1, max(0, position)))
+                }
+                session.restoreRow = nil
+                proxy.scrollTo(id, anchor: anchor)
                 if UIAccessibility.isVoiceOverRunning {
                     voiceFocus = page.scope == "edit" ? "edit" : page.scope == "palette" ? "search" : id
                 }

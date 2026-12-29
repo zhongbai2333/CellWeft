@@ -64,7 +64,7 @@ impl Store {
         let result = inspect(&path).and_then(|bytes| {
             if let Some(data) = &bytes {
                 let doc: Document = serde_json::from_slice(data).map_err(io::Error::other)?;
-                session.load(doc).map_err(io::Error::other)?;
+                session.load_initial(doc).map_err(io::Error::other)?;
             }
             store.expected = bytes;
             Ok(())

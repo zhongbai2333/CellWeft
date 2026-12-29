@@ -7,12 +7,14 @@ final class Page: Decodable {
     let cols, rows, footer: Int
     let scope, title, focus: String
     let page: String?
-    let can_back: Bool?
+    let canBack: Bool?
     let theme: Palette
     let feedback: [Int]?
     var hover: Color { Color(rgb: feedback?.first ?? theme.accent) }
     var pressed: Color { Color(rgb: feedback?.last ?? theme.warning) }
     let notice: Notice
+    let statusError: Bool?
+    let flash: Flash?
     let task: ProgressState?
     let layers: [PaintLayer]?
     var nextMs: Int?
@@ -60,6 +62,12 @@ protocol Cells {
     var y: Int { get }
     var w: Int { get }
     var h: Int { get }
+}
+
+struct Flash: Decodable, Cells {
+    let serial: UInt32
+    let x, y, w, h, remainingMs: Int
+    let ink: [Ink]
 }
 
 struct Ink: Decodable, Cells {

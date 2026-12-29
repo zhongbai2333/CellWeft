@@ -6,7 +6,22 @@ impl Scene {
     /// Paint the same content as the windowed hosts, reserving terminal-only
     /// commands for the real TTY. The adapter owns the last line of key hints.
     pub fn terminal(s: &Session, metrics: Metrics, phase: usize) -> Self {
-        Self::build(s, metrics, FrameTime::snapshot(phase), true, false, None)
+        let doc = Self::build(
+            s,
+            metrics,
+            FrameTime::snapshot(phase),
+            true,
+            false,
+            None,
+            None,
+        );
+        #[cfg(feature = "overlays")]
+        let doc = {
+            let mut doc = doc;
+            super::overlays::FlashClock::default().present(&mut doc, s, 0, None);
+            doc
+        };
+        doc
     }
 
     pub(super) fn build(
@@ -16,10 +31,52 @@ impl Scene {
         tty: bool,
         editing: bool,
         previous: Option<&Scene>,
+        scroll: Option<usize>,
     ) -> Self {
         let m = metrics.normalized();
+        let mut doc = Self::blank(s, m, clock, tty, editing);
+        #[cfg(not(feature = "overlays"))]
+        let _ = scroll;
+        #[cfg(feature = "overlays")]
+        if let Some(dialog) = s.dialog()
+            && let Some(splash) = &dialog.splash
+        {
+            doc.opening(s, dialog, splash, previous);
+            doc.prepare(previous, s.preferences().motion);
+            return doc;
+        }
+        #[cfg(feature = "overlays")]
+        if let Some(style) = doc.panel_style(s, editing) {
+            let mut panel = Self::blank(s, m, clock, tty, editing);
+            panel.style.vertical_margin = Some(0);
+            panel.style.dialog_width = panel.panel_width(
+                style,
+                s.dialog().is_some_and(|d| d.kind == DialogKind::Choose),
+            );
+            panel.content(s, clock, tty, editing);
+            if panel.float(s, style, previous, scroll) {
+                panel.prepare(previous, s.preferences().motion);
+                return panel;
+            }
+        }
+        doc.content(s, clock, tty, editing);
+        doc.margins(tty);
+        doc.prepare(previous, s.preferences().motion);
+        doc
+    }
+    pub(super) fn blank(
+        s: &Session,
+        m: Metrics,
+        clock: FrameTime,
+        tty: bool,
+        editing: bool,
+    ) -> Self {
         let spec = s.resolve(m);
-        let mut doc = Self {
+        Self {
+            #[cfg(feature = "overlays")]
+            overlay: None,
+            #[cfg(feature = "overlays")]
+            flash: None,
             version: 0,
             revision: s.revision(),
             cols: m.cols,
@@ -45,7 +102,10 @@ impl Scene {
             feedback: s.feedback_colors(),
             page_layout: spec.layout,
             panes: None,
-            notice: s.notice().clone(),
+            status_error: s.status().error,
+            #[cfg(feature = "overlays")]
+            status_serial: s.status().serial,
+            notice: s.status().clone(),
             task: s.progress().cloned(),
             dirty: s.dirty(),
             animated: false,
@@ -58,7 +118,10 @@ impl Scene {
             layers: Vec::new(),
             ink: vec![],
             nodes: vec![],
-        };
+        }
+    }
+    fn content(&mut self, s: &Session, clock: FrameTime, tty: bool, editing: bool) {
+        let doc = self;
         if let Some(dialog) = s.dialog() {
             if dialog.items.iter().any(|entry| entry.checked.is_some())
                 && let Some(id) = s.form().focus_id()
@@ -87,6 +150,10 @@ impl Scene {
         } else {
             doc.page(s, clock.phase(), tty);
         }
+    }
+    pub(super) fn margins(&mut self, tty: bool) {
+        let doc = self;
+        let m = doc.metrics;
         // A trailing page margin is scrollable content when there are no
         // footer controls. Never pin an empty strip over the body.
         let bottom = doc.vertical_margin();
@@ -101,8 +168,6 @@ impl Scene {
         if !tty && doc.rows > viewport && viewport >= 9 && suffix * 2 <= viewport {
             doc.footer = suffix;
         }
-        doc.prepare(previous, s.preferences().motion);
-        doc
     }
 
     fn vertical_margin(&self) -> usize {
@@ -116,7 +181,7 @@ impl Scene {
         )
     }
 
-    fn page(&mut self, s: &Session, phase: usize, tty: bool) {
+    pub(super) fn page(&mut self, s: &Session, phase: usize, tty: bool) {
         let m = self.metrics;
         let t = self.theme;
         let touch = m.touch_mode();
@@ -126,9 +191,9 @@ impl Scene {
         let chrome = s.current_chrome();
         let tools = chrome.toolbar != crate::Toolbar::Hidden;
         let compact = chrome.toolbar == crate::Toolbar::Compact;
-        let has_back = chrome.back && s.can_go_back();
+        let has_back = chrome.back && s.page_has_back();
         let progress = s.progress().filter(|_| chrome.task_bar);
-        let show_status = chrome.status || progress.is_some() || chrome.errors && s.notice().error;
+        let show_status = chrome.status || progress.is_some() || chrome.errors && s.status().error;
         let roomy = m.rows >= 16 && !fullscreen;
         let height = usize::from(m.min_h);
         // At six rows a touch terminal can fit three two-row bands. Share
@@ -202,7 +267,7 @@ impl Scene {
             if inline_status {
                 let line = header.line(1);
                 header_end = header_end.max(line.end());
-                if let Some(job) = progress.filter(|_| !chrome.errors || !s.notice().error) {
+                if let Some(job) = progress.filter(|_| !chrome.errors || !s.status().error) {
                     let msg = format!("{}% {}", job.percent, job.name);
                     self.put(line, &msg, t.positive);
                     self.nodes
@@ -376,7 +441,7 @@ impl Scene {
             self.rows = y + pad_height;
             return;
         }
-        let placed = !chrome.status && s.notice().error && self.region("status").is_some();
+        let placed = !chrome.status && s.status().error && self.region("status").is_some();
         let show_status = show_status && (!placed || progress.is_some());
         if show_status && m.rows >= 10 {
             self.rule(area.line(y));
@@ -420,7 +485,7 @@ impl Scene {
                 };
             }
             let msg = format!("{}  {}%", job.name, job.percent);
-            if tty && chrome.errors && s.notice().error {
+            if tty && chrome.errors && s.status().error {
                 self.notice_line(s, track.line(0), true);
             } else {
                 if msg.width() > usize::from(track.w) {
@@ -439,7 +504,7 @@ impl Scene {
                 Intent::Cancel { ticket: job.ticket },
             );
             y += status_height;
-            if chrome.errors && s.notice().error && !tty && !placed {
+            if chrome.errors && s.status().error && !tty && !placed {
                 y += self.notice_line(s, Cells { y, h: 1, ..area }, false);
             }
         } else if show_status {
@@ -469,7 +534,7 @@ impl Scene {
 
     fn notice_line(&mut self, s: &Session, mut status: Cells, tty: bool) -> usize {
         let t = self.theme;
-        let n = s.notice();
+        let n = s.status();
         let (at, total) = s.form().position();
         let msg = if n.error {
             format!("{} {}", self.style.symbols.invalid, n.text)
@@ -548,6 +613,10 @@ impl Scene {
     fn dialog(&mut self, d: &crate::Dialog, tty: bool) {
         let t = self.theme;
         self.scope = match d.kind {
+            #[cfg(feature = "overlays")]
+            DialogKind::Popup => "popup",
+            #[cfg(feature = "overlays")]
+            DialogKind::Splash => unreachable!("dedicated startup scene"),
             DialogKind::Tasks => "tasks",
             DialogKind::Task => "task",
             DialogKind::Records => "panel",
@@ -619,7 +688,10 @@ impl Scene {
             if d.kind == DialogKind::Help && tty {
                 text.push_str("\nF6 切到线性模式，q 请求退出。按 ↑↓ 滚动本页。");
             }
-            let max = if tty && !reading {
+            let limit = tty && !reading;
+            #[cfg(feature = "overlays")]
+            let limit = limit && d.kind != DialogKind::Popup;
+            let max = if limit {
                 usize::from(self.metrics.rows)
                     .saturating_sub(y + height * 3)
                     .clamp(1, 3)
@@ -657,9 +729,10 @@ impl Scene {
                     .push(Region::new("empty", area.line(y), "status", "无匹配项"));
                 y += 1;
             }
+            let has_hints = area.w >= 42 && d.items.iter().any(|item| !item.hint.is_empty());
             for (index, item) in d.items.iter().enumerate() {
                 let selected = index == d.index;
-                let hint = if area.w >= 42 { 16 } else { 0 };
+                let hint = if has_hints { 16 } else { 0 };
                 let inset = self.control_inset(area.w - hint);
                 let width = area.w - hint - inset * 2 - 4;
                 let labels = super::wrap(&item.label, width.into());
@@ -709,11 +782,20 @@ impl Scene {
                         color,
                     );
                 }
+                let align = crate::Align::Start;
+                #[cfg(feature = "overlays")]
+                let align = if d.kind == DialogKind::Popup && !has_hints {
+                    self.style.button_align
+                } else {
+                    align
+                };
                 for (n, l) in labels.iter().enumerate() {
-                    self.put(
+                    self.write(
                         if n == 0 { first } else { rect.line(n) }.sub(inset + 2, width),
                         l,
                         fg,
+                        false,
+                        align,
                     );
                 }
                 if hint > 0 {
@@ -738,6 +820,15 @@ impl Scene {
             }
         }
         self.end = y;
+        // A popup can provide its own explicit, safely selected dismissal
+        // (e.g. "Keep file"). Avoid a second return button when it fits.
+        #[cfg(feature = "overlays")]
+        let inline_back = inline_back
+            || d.kind == DialogKind::Popup
+                && y <= usize::from(self.metrics.rows)
+                && d.items.iter().any(|item| {
+                    matches!(item.decision, crate::dialog::Decision::Send(Intent::Back))
+                });
         if inline_back {
             self.rows = y;
             if self.focus.is_empty() {

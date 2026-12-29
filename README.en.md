@@ -25,6 +25,7 @@ Move with ↑ ↓, adjust with ← →, edit with Enter, preview with `v` and qu
 | Demo | Command from the repository root |
 |---|---|
 | Interactive character art and animation | `cargo run --locked -p cellweft-gallery -- --memory` |
+| Skippable startup, adaptive dialogs and banners | `cargo run --locked -p cellweft-gallery --example layers -- --memory` |
 | Navigation and background work | `cargo run --locked -p cellweft-gallery --example flow -- --memory` |
 | Native egui window | `cargo run --locked --manifest-path native/Cargo.toml -p cellweft-egui --example studio -- --memory` |
 
@@ -77,7 +78,7 @@ The preview binds to loopback. Stop it with Ctrl+C. You can also serve `target/s
 - The browser paints cells and exposes semantic controls to assistive technology. Check actual screen readers, mobile keyboards and touch behavior on your target devices.
 - State is local to each host and may be stored as plain text. Avoid storing credentials in demo forms.
 
-[Getting started](docs/GUIDE.md) · [Layout](docs/LAYOUT.md) · [Custom widgets and motion](docs/COMPONENTS.md) · [Navigation](docs/NAVIGATION.md) · [Accessibility](docs/ACCESSIBILITY.md) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
+[Getting started](docs/GUIDE.md) · [Layout](docs/LAYOUT.md) · [Custom widgets and motion](docs/COMPONENTS.md) · [Navigation](docs/NAVIGATION.md) · [Overlays, splash screens and banners](docs/OVERLAYS.md) · [Accessibility](docs/ACCESSIBILITY.md) · [Architecture](docs/ARCHITECTURE.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 

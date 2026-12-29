@@ -57,6 +57,8 @@ final class Session: ObservableObject {
     @Published var jump: String?
     var draft = ""
     var composing = false
+    var scrollRows: [String: CGFloat] = [:]
+    var restoreRow: CGFloat?
 
     init(page name: String, storage: CellWeftStorage) {
         do {
@@ -147,6 +149,9 @@ final class Session: ObservableObject {
             ]
             args["event"] = event
             args["ticket"] = ticket
+            if let page, page.scope == "main", let position = scrollRows[page.page ?? ""] {
+                args["scroll_row"] = max(0, Int(position.rounded()))
+            }
             let result = try Bridge.request("frame", handle: handle, args)
             guard let next = result.scene, let effect = result.effect else {
                 throw BridgeError("字符界面数据无效")
@@ -158,11 +163,14 @@ final class Session: ObservableObject {
                 composing = false
             }
             page = next
-            let invalidField = !action.isEmpty && next.notice.error &&
+            let invalidField = !action.isEmpty && next.flash == nil && next.statusError == true &&
                 old?.notice.serial != next.notice.serial && next.nodes.contains { $0.id == next.focus && $0.invalid }
-            if old != nil && (old?.scope != next.scope || old?.page != next.page || action == "back" || action == "key:back") {
+            if old == nil && next.scope == "splash" {
+                jump = "title"
+            } else if old != nil && (old?.scope != next.scope || old?.page != next.page || action == "back" || action == "key:back") {
+                restoreRow = next.scope == "main" ? scrollRows[next.page ?? ""] : nil
                 jump = next.scope == "main" ? (next.focus.isEmpty ? "back" : next.focus) : "title"
-            } else if invalidField || action.hasPrefix("nav:") || (["save", "key:save"].contains(action) && next.notice.error)
+            } else if invalidField || action.hasPrefix("nav:") || (["save", "key:save"].contains(action) && next.statusError == true)
                         || ["undo", "redo", "key:undo", "key:redo", "key:up", "key:down"].contains(action)
                         || (next.scope == "edit" && effect == "rejected") {
                 jump = next.focus

@@ -22,6 +22,10 @@ pub use layout::{
 };
 pub use text::*;
 mod dialog;
+#[cfg(feature = "overlays")]
+mod overlays;
+#[cfg(feature = "overlays")]
+pub use overlays::*;
 mod job;
 mod session;
 mod style;
@@ -49,4 +53,6 @@ pub mod prelude {
         Art, Border, Cues, Density, Errors, Field, FieldStyle, Highlight, Response, Session, Style,
         SwitchStyle, Symbols, THEMES, Theme, Tone, Toolbar, Update, Value, Values, layout::*,
     };
+    #[cfg(feature = "overlays")]
+    pub use crate::{Dock, OverlayStyle, Placement, Popup, Splash, Toast};
 }

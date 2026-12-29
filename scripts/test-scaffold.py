@@ -130,15 +130,15 @@ def main():
         # Validate independently generated templates, not just examples
         # compiled with the framework workspace's unified feature set.
         minimal = parent / "compact"
-        subprocess.run([sys.executable, str(SCAFFOLD), str(minimal), "--features", "widgets,art"], check=True)
-        assert 'features = ["art", "widgets"]' in (minimal / "Cargo.toml").read_text()
+        subprocess.run([sys.executable, str(SCAFFOLD), str(minimal), "--features", "widgets,art,overlays"], check=True)
+        assert 'features = ["art", "overlays", "widgets"]' in (minimal / "Cargo.toml").read_text()
         assert 'features = ["full"]' not in (app / "Cargo.toml").read_text()
         assert "--at-ms" not in (minimal / "README.md").read_text(encoding="utf-8")
         app = minimal
         run("cargo", "generate-lockfile")
         run("cargo", "check", "--locked")
         tree = run("cargo", "tree", "--locked", "--edges", "features", "--invert", "cellweft-core")
-        for name in ("art", "components", "widgets"):
+        for name in ("art", "components", "widgets", "overlays"):
             assert f'cellweft-core feature "{name}"'.encode() in tree, tree
         assert b'cellweft-core feature "motion"' not in tree
         app = parent / "日志 导出"
@@ -164,6 +164,36 @@ def main():
             run("cargo", "check", "--locked", "--no-default-features", "--features", mode)
         if os.name == "posix":
             run("./cw", "check-layout", "32x20", "160x44")
+        app = parent / "交接单"
+        subprocess.run([sys.executable, str(SCAFFOLD), str(app), "--id", "shift",
+                        "--template", "layers"], check=True)
+        run("cargo", "fmt", "--", "--check")
+        assert 'features = ["overlays"]' in (app / "Cargo.toml").read_text()
+        assert 'buttons["field:review"]' in (app / "native/ios/UITests/CellWeftUITests.swift").read_text()
+        out = json.loads(run("cargo", "run", "--bin", "shift", "--", "--memory", "--snapshot"))
+        assert out["id"] == "shift" and out["dialog"]["kind"] == "splash", out
+        assert b"cellweft-catalog" not in run("cargo", "tree", "--locked")
+        examples = app / "examples"
+        examples.mkdir()
+        book = (ROOT / "docs/OVERLAYS.md").read_text(encoding="utf-8")
+        snippets = re.findall(r"```rust\n(.*?)\n```", book, flags=re.DOTALL)
+        program = "\n".join(snippets) + """
+fn main() {
+    let mut app = page();
+    start(&mut app);
+    assert!(app.splash_visible());
+    app.send(Intent::Back).unwrap();
+    saved(&mut app);
+    assert_eq!(app.notice().text, "草稿已保存");
+    cellweft::run(app).unwrap();
+}
+"""
+        (examples / "overlays.rs").write_text(program, encoding="utf-8")
+        view = json.loads(run("cargo", "run", "--locked", "--example", "overlays",
+                              "--", "--memory", "--scene", "80x25"))
+        assert view["scope"] == "main" and view["flash"]["remaining_ms"] == 2800, view
+        for mode in ("desktop", "mobile"):
+            run("cargo", "check", "--locked", "--no-default-features", "--features", mode)
         app = parent / "观测站"
         subprocess.run([sys.executable, str(SCAFFOLD), str(app), "--id", "beacon",
                         "--template", "gallery"], check=True)
@@ -193,7 +223,7 @@ def main():
             (examples / f"{name}.rs").write_text(source + "\n", encoding="utf-8")
             data = run("cargo", "run", "--locked", "--example", name, "--", "--memory", "--scene", "90x30")
             assert json.loads(data)["nodes"], name
-    print("passed minimal, flow and gallery apps, layout, build, dependency isolation and public snippets")
+    print("passed minimal, flow, layers and gallery apps, layout, dependency isolation and public snippets")
 
 
 if __name__ == "__main__":

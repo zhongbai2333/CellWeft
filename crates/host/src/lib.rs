@@ -47,6 +47,9 @@ impl Host {
         self.resolve(result)
     }
 
+    pub fn set_scroll_row(&mut self, row: usize) {
+        self.surface.set_scroll_row(row);
+    }
     pub fn render(&mut self, metrics: Metrics, phase: usize) -> &Scene {
         self.surface.render(&self.session, metrics, phase)
     }

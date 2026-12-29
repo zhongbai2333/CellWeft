@@ -2,7 +2,7 @@ mod multiline;
 use crate::{Input, Key};
 use cellweft_core::{
     Action, Control, DialogKind, Editor, Intent, Reject, Session, Signal, Theme,
-    grid::{FrameTime, Metrics, Scene, Surface},
+    grid::{FrameTime, Ink, Metrics, Scene, Surface},
 };
 use ratatui::{
     Frame,
@@ -58,6 +58,7 @@ pub struct Grid {
     surface: Surface,
     text_offset: usize,
     text_max: usize,
+    popup_scroll: bool,
     contact: Option<Contact>,
     hover: Option<Rect>,
 }
@@ -104,6 +105,17 @@ impl Grid {
             };
             multiline::vertical(editor, self.editor_width.max(2), delta);
             return Ok(Signal::None);
+        }
+        if self.popup_scroll && s.dialog().is_some() && matches!(key, Key::PageUp | Key::PageDown) {
+            self.scroll_text(if key == Key::PageUp {
+                -(step as isize)
+            } else {
+                step as isize
+            });
+            return Ok(Signal::None);
+        }
+        if self.popup_scroll {
+            self.popup_scroll = false;
         }
         if s.dialog().is_some_and(|d| {
             matches!(
@@ -365,6 +377,7 @@ impl Grid {
             Metrics::pointer(view.width, view.height)
         };
         let mut surface = std::mem::take(&mut self.surface);
+        surface.set_scroll_row(self.offset);
         let snapshot;
         let scene = if let Some(time) = time {
             surface.terminal_at(s, metrics, time)
@@ -383,7 +396,8 @@ impl Grid {
             .saturating_sub(scene.start + bottom)
             .max(1);
         self.page_step = visible.saturating_sub(1).max(1);
-        let offset = if reading {
+        let long_popup = scene.scope == "popup" && scene.end - scene.start > visible;
+        let offset = if reading || long_popup && self.popup_scroll {
             self.text_max = (scene.end - scene.start).saturating_sub(visible);
             self.text_offset = self.text_offset.min(self.text_max);
             self.text_offset
@@ -408,6 +422,11 @@ impl Grid {
             }
             next
         };
+        self.popup_scroll = long_popup;
+        if long_popup {
+            self.text_offset = offset;
+            self.text_max = (scene.end - scene.start).saturating_sub(visible);
+        }
         let map = |line: usize| -> Option<u16> {
             let row = if line < scene.start {
                 line
@@ -430,16 +449,7 @@ impl Grid {
                 }
                 let Some(y) = map(line) else { continue };
                 let rect = Rect::new(view.x + r.x, y, r.w, 1);
-                if ink.text.is_empty() {
-                    paint(f, rect, t.foreground, ink.color);
-                } else {
-                    let mut style = Style::default().fg(rgb(ink.color));
-                    if ink.bold {
-                        style = style.add_modifier(Modifier::BOLD);
-                    }
-                    f.buffer_mut()
-                        .set_stringn(rect.x, y, &ink.text, rect.width.into(), style);
-                }
+                paint_ink(f, rect, ink, t);
             }
         }
         for node in &scene.nodes {
@@ -497,7 +507,7 @@ impl Grid {
                 }
             }
         }
-        if reading && self.text_max > 0 && scene.scope != "main" {
+        if (reading || long_popup) && self.text_max > 0 && scene.scope != "main" {
             let height = bottom as u16;
             let controls = Rect::new(view.x, view.bottom() - height, view.width, height);
             let left = Rect {
@@ -511,6 +521,32 @@ impl Grid {
                     rect,
                     target: Target::Scroll(delta),
                 });
+            }
+        }
+        if let Some(flash) = scene.flash() {
+            if flash.remaining_ms > 0 {
+                self.next_ms = Some(self.next_ms.unwrap_or(u32::MAX).min(flash.remaining_ms));
+            }
+            let r = flash.rect;
+            let last = view.height.saturating_sub(if self.touch {
+                3
+            } else if s.current_chrome().hints {
+                2
+            } else {
+                1
+            });
+            let row = (r.y as u16).min(last);
+            // A scroll or a live editor can have moved since the last layout.
+            let y = (0..=last)
+                .filter(|&y| {
+                    let rect = Rect::new(view.x + r.x, view.y + y, r.w, 1);
+                    !self.hits.iter().any(|hit| hit.rect.intersects(rect))
+                })
+                .min_by_key(|y| row.abs_diff(*y))
+                .unwrap_or(row);
+            for ink in &flash.ink {
+                let rect = Rect::new(view.x + r.x + ink.rect.x, view.y + y, ink.rect.w, 1);
+                paint_ink(f, rect, ink, t);
             }
         }
         if scene.scope != "main" || !self.touch && !s.current_chrome().hints {
@@ -692,6 +728,20 @@ fn tail(a: Rect, n: u16) -> Rect {
 }
 fn rgb(n: u32) -> Color {
     Color::Rgb((n >> 16) as u8, (n >> 8) as u8, n as u8)
+}
+fn paint_ink(f: &mut Frame, rect: Rect, ink: &Ink, theme: &Theme) {
+    if ink.text.is_empty() {
+        // A background fill must erase glyphs already painted on a lower plane.
+        f.render_widget(Clear, rect);
+        paint(f, rect, theme.foreground, ink.color);
+    } else {
+        let mut style = Style::default().fg(rgb(ink.color));
+        if ink.bold {
+            style = style.add_modifier(Modifier::BOLD);
+        }
+        f.buffer_mut()
+            .set_stringn(rect.x, rect.y, &ink.text, rect.width.into(), style);
+    }
 }
 fn paint(f: &mut Frame, a: Rect, fg: u32, bg: u32) {
     f.render_widget(

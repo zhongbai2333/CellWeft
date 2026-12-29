@@ -144,6 +144,14 @@ impl Session {
     }
     pub(super) fn finish_task(&mut self, outcome: Outcome, text: String) {
         let mut job = self.job.take().expect("verified active ticket");
+        #[cfg(feature = "overlays")]
+        if self
+            .dialog
+            .as_ref()
+            .is_some_and(|d| d.kind == DialogKind::Splash && d.ticket == Some(job.info.ticket))
+        {
+            self.finish_splash();
+        }
         if outcome != Outcome::Cancelled {
             job.cancel = None;
         }

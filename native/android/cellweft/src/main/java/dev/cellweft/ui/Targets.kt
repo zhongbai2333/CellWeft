@@ -85,7 +85,7 @@ internal fun Target(model: Session, scene: Page, node: Region, index: Int, grid:
             when (node.role) {
                 "heading" -> heading()
                 "status" -> if (node.id != "progress") {
-                    liveRegion = if (scene.notice.getBoolean("error")) LiveRegionMode.Assertive else LiveRegionMode.Polite
+                    liveRegion = if (scene.statusError) LiveRegionMode.Assertive else LiveRegionMode.Polite
                 }
                 "switch" -> toggleableState = ToggleableState(node.checked == true)
                 "option" -> selected = node.checked == true
@@ -173,7 +173,12 @@ internal fun Target(model: Session, scene: Page, node: Region, index: Int, grid:
     )
     // clickable updates its lambda during recomposition. Capture the original
     // version on down so a press cannot migrate to a target after a reflow.
-    val guarded = area.pointerInput(model, node.id) {
+    val requester = remember { FocusRequester() }
+    val jump = model.jump
+    if (jump?.id == node.id && !node.disabled) {
+        LaunchedEffect(jump) { requester.requestFocus() }
+    }
+    val guarded = area.focusRequester(requester).pointerInput(model, node.id) {
         awaitEachGesture {
             val first = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
             val initial = model.snapshot?.version

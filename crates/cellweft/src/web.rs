@@ -27,7 +27,8 @@ impl Local {
                 return Err("本地文档过大，已保护原内容");
             }
             let doc = serde_json::from_str(raw).map_err(|_| "本地文档损坏，已保护原内容")?;
-            s.load(doc).map_err(|_| "本地文档不兼容，已保护原内容")?;
+            s.load_initial(doc)
+                .map_err(|_| "本地文档不兼容，已保护原内容")?;
         }
         Ok(Self {
             storage,
@@ -148,8 +149,12 @@ pub fn cw_frame_at(
     min_h: u16,
     now_ms: f64,
     reduced: bool,
+    scroll: Option<u32>,
 ) -> String {
     with(|app| {
+        if let Some(row) = scroll {
+            app.surface.set_scroll_row(row as usize);
+        }
         let time = cellweft_core::grid::FrameTime::at(now_ms as u64).reduced(reduced);
         let scene = app.surface.render_at(
             &app.s,

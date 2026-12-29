@@ -991,3 +991,69 @@ fn held_or_batched_cancel_never_targets_an_unseen_successor() {
     );
     assert!(app.session().progress().is_none());
 }
+
+#[test]
+fn modal_replaces_background_and_a_flash_adds_only_a_live_status() {
+    use cellweft_core::{Field, Popup, Response, Toast};
+    use egui::accesskit::{Live, Role};
+    let ctx = Context::default();
+    ctx.enable_accesskit();
+    let mut session = Session::new("layers", "本地", vec![Field::button("show", "打开文件")])
+        .unwrap()
+        .on_button(|id, _| {
+            if id == "show" {
+                Response::Popup(Popup::new("文件操作").command("应用", "apply"))
+            } else {
+                Response::Toast(Toast::success("已保存").duration(500))
+            }
+        });
+    session.notify("仍需处理的错误", true);
+    let mut app = Desktop::new(session, None).with_touch(true);
+    app.set_reduced_motion(true);
+    let tree = |app: &mut Desktop, time: f64| {
+        ctx.run(
+            RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(390., 820.))),
+                time: Some(time),
+                ..Default::default()
+            },
+            |ctx| {
+                app.show(ctx);
+            },
+        )
+        .platform_output
+        .accesskit_update
+        .unwrap()
+        .nodes
+    };
+    let _ = tree(&mut app, 0.);
+    command(&mut app, "field:show", None);
+    let modal = tree(&mut app, 0.10);
+    assert!(modal.iter().all(|(_, n)| n.label() != Some("打开文件")));
+    assert!(modal.iter().any(|(_, n)| n.label() == Some("应用")));
+    assert!(app.input.boxes["pick:0"].height() >= 48.);
+    command(&mut app, "pick:0", None);
+    let active = tree(&mut app, 0.20);
+    assert_eq!(
+        active
+            .iter()
+            .filter(|(_, n)| n.label() == Some("已保存")
+                && n.role() == Role::Status
+                && n.live() == Some(Live::Polite))
+            .count(),
+        1
+    );
+    assert!(active.iter().any(|(_, n)| n.label() == Some("打开文件")));
+    assert!(
+        active
+            .iter()
+            .any(|(_, n)| n.label() == Some("仍需处理的错误")
+                && n.role() == Role::Alert
+                && n.live() == Some(Live::Assertive))
+    );
+    assert!(
+        tree(&mut app, 0.71)
+            .iter()
+            .all(|(_, n)| n.label() != Some("已保存"))
+    );
+}

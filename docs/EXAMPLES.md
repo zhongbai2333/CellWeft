@@ -20,6 +20,10 @@
 
 在框架中运行 `cargo run -p cellweft-gallery --example flow -- --memory` 体验日志导出。要生成自己的多页应用，用 `python3 scripts/new-app.py target/journal --id journal --template flow`。导航、恢复、按需显示和任务队列可以独立组合，单页项目也可以继续使用现有 API。
 
+## 灯塔交接
+
+用 `--example layers` 或在构建 Web 后运行 `python3 scripts/preview.py --layers`。先跳过开屏，调整提醒位置，打开交接单，按 Esc 返回。再次打开并确认，观察横幅与焦点。连按“试发提醒”只保留一条带计数的提示。详见[示例和独立模板](OVERLAYS.md)。
+
 ## 同一座灯塔，两种使用方式
 
 | 值守时先读状态 | 调节时先操作 |
@@ -88,6 +92,6 @@ python3 scripts/package-demo.py
 如需附带两种任务布局和日志导出流程，再执行这两行。使用独立的输出目录可保留前面的试用包。
 
 ```sh
-cargo build --locked --release -p cellweft-gallery --example monitor --example adjust --example flow
+cargo build --locked --release -p cellweft-gallery --example monitor --example adjust --example flow --example layers
 python3 scripts/package-demo.py --tasks dist/CellWeft-Tasks
 ```

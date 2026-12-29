@@ -11,7 +11,7 @@ async function serve() {
     const pathname = new URL(request.url, 'http://127.0.0.1/').pathname;
     const rel = pathname.endsWith('/') ? pathname + 'index.html' : pathname;
     const mime = types[path.extname(rel)];
-    if (!mime || !/^\/((profile|studio|gallery|monitor|adjust|flow)\/)?[\w.-]+$/.test(rel)) {
+    if (!mime || !/^\/((profile|studio|gallery|monitor|adjust|flow|layers)\/)?[\w.-]+$/.test(rel)) {
       response.writeHead(404).end();
       return;
     }

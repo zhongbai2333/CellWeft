@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 mod navigation;
 #[cfg(feature = "components")]
 pub use navigation::Bookmark;
+#[cfg(feature = "overlays")]
+mod presentation;
 mod tasks;
 use std::collections::{BTreeMap, VecDeque};
 
@@ -244,6 +246,10 @@ enum CommandHandler {
 }
 
 pub struct Session {
+    #[cfg(feature = "overlays")]
+    pub(crate) overlay_style: Option<crate::OverlayStyle>,
+    #[cfg(feature = "overlays")]
+    pub(crate) toast: Option<(crate::Toast, Notice)>,
     chrome: Chrome,
     view_identity: SessionToken,
     #[cfg(feature = "components")]
@@ -316,6 +322,10 @@ impl Session {
         };
         Ok(Self {
             identity: SessionToken(std::sync::Arc::new(())),
+            #[cfg(feature = "overlays")]
+            overlay_style: None,
+            #[cfg(feature = "overlays")]
+            toast: None,
             #[cfg(feature = "components")]
             components: Default::default(),
             id: id.into(),
@@ -639,11 +649,14 @@ impl Session {
         }
     }
     pub fn can_go_back(&self) -> bool {
+        self.dialog.is_some() || self.page_has_back()
+    }
+    pub(crate) fn page_has_back(&self) -> bool {
         #[cfg(feature = "components")]
         if self.path().nth(1).is_some() || self.disclosure_parent().is_some() {
             return true;
         }
-        self.dialog.is_some()
+        false
     }
     pub fn title(&self) -> &str {
         #[cfg(feature = "components")]
@@ -656,6 +669,14 @@ impl Session {
         &self.form
     }
     pub fn notice(&self) -> &Notice {
+        #[cfg(feature = "overlays")]
+        if let Some((_, notice)) = &self.toast {
+            return notice;
+        }
+        &self.notice
+    }
+    /// The persistent status underneath a transient announcement.
+    pub fn status(&self) -> &Notice {
         &self.notice
     }
     pub fn can_undo(&self) -> bool {
@@ -748,7 +769,7 @@ impl Session {
                 .filter(|f| self.modified(&f.id))
                 .map(|f| f.id.as_str())
                 .collect(),
-            notice: &self.notice,
+            notice: self.notice(),
             dialog: self.dialog(),
             task: self.progress(),
             queued: self.queued(),
@@ -772,6 +793,30 @@ impl Session {
             fields: self.form.values(),
             preferences: self.prefs.clone(),
         }
+    }
+
+    /// Initial storage restore for a host that constructs a fresh session first.
+    /// Keep only an explicitly installed opening screen and its bound job.
+    /// A later explicit `load` still invalidates all transient work.
+    pub fn load_initial(&mut self, doc: Document) -> Result<(), Reject> {
+        #[cfg(feature = "overlays")]
+        if self.splash_visible() {
+            let dialog = self.dialog.take();
+            let owner = self.identity.clone();
+            let job = self.job.take();
+            let result = self.load(doc);
+            if result.is_err()
+                || job
+                    .as_ref()
+                    .is_some_and(|j| Some(j.info.ticket) == dialog.as_ref().and_then(|d| d.ticket))
+            {
+                self.identity = owner;
+                self.job = job;
+            }
+            self.dialog = dialog;
+            return result;
+        }
+        self.load(doc)
     }
 
     /// Import into a clone first, so a corrupt or incompatible document cannot
@@ -850,9 +895,14 @@ impl Session {
         self.layout_changed();
     }
     fn set_notice(&mut self, text: impl Into<String>, error: bool) {
+        let serial = self.notice().serial.wrapping_add(1);
+        #[cfg(feature = "overlays")]
+        {
+            self.toast = None;
+        }
         self.task_notice = false;
         self.notice = Notice {
-            serial: self.notice.serial.wrapping_add(1),
+            serial,
             error,
             text: text.into().replace(char::is_control, " "),
         };
@@ -926,6 +976,8 @@ impl Session {
             }
             self.dialog = None;
             return match next {
+                #[cfg(feature = "overlays")]
+                Decision::Command(name) => self.invoke(name, false),
                 Decision::Send(TaskHistory) if kind == DialogKind::Tasks => {
                     self.open_records();
                     if let Some(panel) = self.dialog.as_mut() {
@@ -1180,48 +1232,56 @@ impl Session {
                 if let Some(command) = self.components.commands.get(&id).cloned() {
                     return self.route(command);
                 }
-                #[cfg(feature = "components")]
-                self.clear_action_error();
-                let result = match &self.handler {
-                    CommandHandler::Stored(f) => Ok(f(&id, &self.form.values())),
-                    CommandHandler::WithForm(f) => f(&id, &self.form),
-                };
-                self.refresh_view();
-                self.retry = None;
-                match result {
-                    Err(text) => self.notify(text, true),
-                    Ok(Response::Message(text)) => self.notify(text, false),
-                    #[cfg(feature = "components")]
-                    Ok(Response::Invalid { id, message }) => self.invalid_action(id, message)?,
-                    #[cfg(feature = "components")]
-                    Ok(Response::Navigate { page, replace }) => self.navigate(&page, replace)?,
-                    Ok(Response::Background(task)) => {
-                        self.enqueue(task)?;
-                    }
-                    Ok(Response::Task { name, work }) => {
-                        if self.job.is_some() {
-                            return Err(Reject::Busy);
-                        }
-                        let name = name.replace(char::is_control, " ");
-                        self.serial = self.serial.checked_add(1).ok_or(Reject::Limit)?;
-                        self.notify(format!("已开始 · {name}"), false);
-                        self.job = Some(Job {
-                            info: Progress {
-                                ticket: self.serial,
-                                name,
-                                percent: 0,
-                            },
-                            work,
-                            announced: 0,
-                            retry_source: Some(id),
-                            background: false,
-                            cancel: None,
-                            key: None,
-                        });
-                    }
-                }
+                return self.invoke(id, true);
             }
             _ => {}
+        }
+        Ok(Signal::None)
+    }
+    fn invoke(&mut self, id: String, retryable: bool) -> Result<Signal, Reject> {
+        #[cfg(feature = "components")]
+        self.clear_action_error();
+        let result = match &self.handler {
+            CommandHandler::Stored(f) => Ok(f(&id, &self.form.values())),
+            CommandHandler::WithForm(f) => f(&id, &self.form),
+        };
+        self.refresh_view();
+        self.retry = None;
+        match result {
+            #[cfg(feature = "overlays")]
+            Ok(Response::Popup(popup)) => self.open_popup(popup)?,
+            #[cfg(feature = "overlays")]
+            Ok(Response::Toast(toast)) => self.toast(toast),
+            Err(text) => self.notify(text, true),
+            Ok(Response::Message(text)) => self.notify(text, false),
+            #[cfg(feature = "components")]
+            Ok(Response::Invalid { id, message }) => self.invalid_action(id, message)?,
+            #[cfg(feature = "components")]
+            Ok(Response::Navigate { page, replace }) => self.navigate(&page, replace)?,
+            Ok(Response::Background(task)) => {
+                self.enqueue(task)?;
+            }
+            Ok(Response::Task { name, work }) => {
+                if self.job.is_some() {
+                    return Err(Reject::Busy);
+                }
+                let name = name.replace(char::is_control, " ");
+                self.serial = self.serial.checked_add(1).ok_or(Reject::Limit)?;
+                self.notify(format!("已开始 · {name}"), false);
+                self.job = Some(Job {
+                    info: Progress {
+                        ticket: self.serial,
+                        name,
+                        percent: 0,
+                    },
+                    work,
+                    announced: 0,
+                    retry_source: retryable.then_some(id),
+                    background: false,
+                    cancel: None,
+                    key: None,
+                });
+            }
         }
         Ok(Signal::None)
     }

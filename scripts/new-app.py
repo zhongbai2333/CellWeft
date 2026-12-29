@@ -218,12 +218,12 @@ pub fn page() -> Session {
 }
 
 """ + exports)
-    elif template == "flow":
-        flow = (ROOT / "examples/catalog/src/flow.rs").read_text(encoding="utf-8")
-        flow = flow.replace('pub fn flow()', 'pub fn page()')
-        flow = flow.replace('Session::pages("flow",', 'Session::pages("@id",')
+    elif template in ("flow", "layers"):
+        example = (ROOT / "examples/catalog/src" / f"{template}.rs").read_text(encoding="utf-8")
+        example = example.replace(f'pub fn {template}()', 'pub fn page()')
+        example = example.replace(f'"{template}",', '"@id",', 1)
         exports = PAGE[PAGE.index('#[cfg(feature = "mobile")]'):]
-        write("src/lib.rs", flow.rstrip() + "\n\n" + exports)
+        write("src/lib.rs", example.rstrip() + "\n\n" + exports)
     else:
         write("src/lib.rs", PAGE)
     write("src/terminal.rs", '''fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -283,6 +283,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         guide += "\n先打开昨夜记录，按需展开选项，启动模拟导出后返回。运行中可查看队列或取消，结束后可查看导出记录。"
         guide += "页面、返回焦点、恢复和后台工作的接口见[交互系统](@source/docs/NAVIGATION.md)。"
         guide += "独立 Web 页面已开启浏览器前进和后退。嵌入已有路由时可从 `cw` 删除 `CELLWEFT_WEB_NAVIGATION=history`。\n"
+    if template == "layers":
+        guide += "\n可以跳过模拟加载，选择提醒位置，打开交接单后确认或返回。用“试发提醒”查看横幅合并。"
+        guide += "替换业务逻辑时参考[开屏、覆盖层与横幅](@source/docs/OVERLAYS.md)。\n"
     if features:
         guide += "\n本工程开启了 " + "、".join(features) + "。可在 Cargo.toml 里调整 cellweft-core 的 features。\n"
         if "motion" in features or "full" in features:
@@ -342,22 +345,24 @@ final class CellWeftUITests: XCTestCase {
         XCTAssertTrue(app.buttons["@first"].waitForExistence(timeout: 12))
     }
 }
-'''.replace("@first", "field:open" if template == "flow" else "save"))
+'''.replace("@first", {"flow": "field:open", "layers": "field:review"}.get(template, "save")))
 
 
 def main():
     parser = argparse.ArgumentParser(description="生成独立的 CellWeft 多端应用，使用本机框架源码")
     parser.add_argument("path", type=Path, help="新项目目录，不允许覆盖已有目录")
     parser.add_argument("--id", default="reader", help="小写字母开头的应用标识")
-    parser.add_argument("--template", choices=["settings", "flow", "gallery"], default="settings",
-                        help="默认轻量设置页。flow 展示多页导航、折叠选项和独立任务。gallery 包含控件、字符画、动效和自定义组件源码")
+    parser.add_argument("--template", choices=["settings", "flow", "layers", "gallery"], default="settings",
+                        help="默认轻量设置页。flow 展示多页导航和独立任务。layers 演示开屏、覆盖层和横幅。gallery 包含控件、字符画和动效")
     parser.add_argument("--features", default="", help="可选功能，多个名称以逗号分隔")
     args = parser.parse_args()
     features = sorted({f.strip() for f in args.features.split(",") if f.strip()})
-    if set(features) - {"components", "widgets", "art", "motion", "full"}:
-        parser.error("--features 仅支持 components、widgets、art、motion、full")
+    if set(features) - {"components", "widgets", "art", "motion", "overlays", "full"}:
+        parser.error("--features 仅支持 components、widgets、art、motion、overlays、full")
     if args.template == "gallery" or "full" in features:
         features = ["full"]
+    elif args.template == "layers":
+        features = sorted(set(features) | {"overlays"})
     elif args.template == "flow" and not features:
         features = ["components"]
     if not re.fullmatch("[a-z][a-z0-9]{0,31}", args.id):

@@ -2,6 +2,10 @@
 #[cfg(feature = "gallery")]
 mod flow;
 #[cfg(feature = "gallery")]
+mod layers;
+#[cfg(feature = "gallery")]
+pub use layers::layers;
+#[cfg(feature = "gallery")]
 mod gallery;
 #[cfg(feature = "gallery")]
 pub use flow::flow;
@@ -28,6 +32,8 @@ pub fn application(id: &str) -> Option<cellweft_core::Session> {
         "adjust" => Some(adjust()),
         #[cfg(feature = "gallery")]
         "flow" => Some(flow()),
+        #[cfg(feature = "gallery")]
+        "layers" => Some(layers()),
         "studio" => Some(studio()),
         "settings" => Some(settings()),
         "profile" => Some(profile()),

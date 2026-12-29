@@ -11,7 +11,7 @@ final class CellWeftUITests: XCTestCase {
         }
         app.launch()
         XCUIDevice.shared.orientation = .portrait
-        let first = page == "flow" ? "field:open" : "save"
+        let first = page == "layers" ? "field:review" : page == "flow" ? "field:open" : "save"
         XCTAssertTrue(app.buttons[first].waitForExistence(timeout: 12))
         waitForPortrait(app, target: first)
         return app
@@ -29,6 +29,24 @@ final class CellWeftUITests: XCTestCase {
         XCTAssertTrue(button.waitForExistence(timeout: 4))
         XCTAssertGreaterThanOrEqual(button.frame.width, 47.9)
         XCTAssertGreaterThanOrEqual(button.frame.height, 47.9)
+    }
+
+    func testOverlayHasOnlyForegroundControlsAndReturnsToForm() {
+        let app = open("layers")
+        app.buttons["field:dock"].tap()
+        XCTAssertFalse(app.buttons["field:review"].exists)
+        target(app.buttons["pick:1"])
+        app.buttons["pick:1"].tap()
+        app.buttons["field:review"].tap()
+        target(app.buttons["pick:0"])
+        XCTAssertFalse(app.buttons["field:ping"].exists)
+        app.buttons["back"].tap()
+        app.buttons["field:review"].tap()
+        app.buttons["pick:0"].tap()
+        target(app.buttons["field:ping"])
+        XCTAssertFalse(app.buttons["pick:0"].exists)
+        app.buttons["field:ping"].tap()
+        XCTAssertTrue(app.buttons["field:review"].isHittable)
     }
 
     private func pick(_ app: XCUIApplication, _ name: String) {

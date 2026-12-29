@@ -28,6 +28,7 @@ cd ../beacon
 | `widgets` | 导航、集合、图表、文本和状态控件，自带 `components` |
 | `art` | `Canvas`、`BrailleCanvas`、字标、颜色、响应式插图和帧素材，自带 `components` |
 | `motion` | 时钟采样、关键帧、补间、画面过渡和局部刷新，自带 `components` |
+| `overlays` | 选择菜单、确认框、[开屏和横幅](OVERLAYS.md)，自带 `components`，可独立播放开屏帧 |
 | `full` | 上述全部功能，包括组合用法，如 `line_chart`、`spinner` 和会播放的插图 |
 
 扩展开关在 `cellweft` 和 `cellweft-core` 上同名。共用多个宿主时，在直接依赖的 `cellweft-core` 上配置一次即可。只用终端与 Web 可以在 `cellweft` 上配置。`cellweft` 默认启用本机剪贴板。关闭它可以设置 `default-features = false`。每个扩展都沿用核心已有的运行时依赖。
@@ -267,6 +268,6 @@ fn main() {
 1. 首帧、窗口重排或操作后读取完整 `Scene`。先画 `ink`，再依次叠加 `layers`。没有单独图层的画布可以用 `all_ink()` 顺序合成。层内绘制坐标为整页坐标，局部画布需要减去层原点。
 2. 有 `next_ms` 时按需唤醒，再用实际经过的时间取样。仅时钟变化且版本一致时读取 `damage()`，按层 ID 清空并重画列出的层。空的绘制列表也要擦除旧内容。版本变化或无法识别的层需要完整帧。
 3. 动画回调只画图，不能注册输入区域或递归安排动画。纯动画帧不更新焦点、编辑器、任务、文档和读屏公告。宿主可降低刷新频率，实际帧速受设备、调度与前后台状态影响。
-4. 用 `--at-ms` 复现指定画面，`--no-motion` 检查静止状态，`--linear` 检查文字交互。运行 `scripts/check-features.sh` 验证九种功能组合，`python3 scripts/measure-features.py --web` 测独立项目的开销。
+4. 用 `--at-ms` 复现指定画面，`--no-motion` 检查静止状态，`--linear` 检查文字交互。运行 `scripts/check-features.sh` 验证十种功能组合，`python3 scripts/measure-features.py --web` 测独立项目的开销。
 
 [控件实现](../crates/core/src/widgets/) · [字符画](../crates/core/src/art/) · [动画时间轴](../crates/core/src/animation.rs) · [跨平台验证](VERIFICATION.md)

@@ -42,6 +42,8 @@ impl FrameTime {
 }
 
 pub(super) enum Source {
+    #[cfg(feature = "overlays")]
+    Opening(super::overlays::Opening),
     Legacy(Art),
     #[cfg(feature = "motion")]
     Track(super::animation::Track),
@@ -119,7 +121,16 @@ impl Scene {
         tty: bool,
         editing: bool,
     ) -> bool {
+        #[cfg(feature = "overlays")]
+        let same_notice = if self.scope == "main" {
+            self.notice.serial == s.notice().serial
+        } else {
+            self.status_serial == s.status().serial
+        };
+        #[cfg(not(feature = "overlays"))]
+        let same_notice = self.notice.serial == s.notice().serial;
         !self.clock.snapshot
+            && same_notice
             && self.terminal_host == tty
             && (self.scope == "edit") == editing
             && &self.identity == s.view_token()
@@ -163,6 +174,8 @@ impl Scene {
                 self.ink.clear();
                 let rect = layer.rect;
                 let delay = match &mut layer.source {
+                    #[cfg(feature = "overlays")]
+                    Source::Opening(opening) => self.sample_opening(rect, opening),
                     Source::Legacy(art) => {
                         let phase = if self.clock.reduced {
                             0

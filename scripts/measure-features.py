@@ -72,7 +72,18 @@ fn main() {
             section("设置", [body]),
         ).build("probe", "标记管理")
     };
-    cellweft::run(app.unwrap()).unwrap();
+    let app = app.unwrap();
+    #[cfg(feature="overlays")]
+    let app = {
+        let mut app = app.overlays(OverlayStyle::default()).on_button(|id, _| match id {
+            "check" => Response::Popup(Popup::new("检查").command("继续", "finish")),
+            _ => Response::Toast(Toast::success("已检查")),
+        });
+        app.startup(Splash::new("标记管理").status("检查本机数据"),
+                    Background::new("检查", || Update::Done("就绪".into()))).unwrap();
+        app
+    };
+    cellweft::run(app).unwrap();
 }
 '''
 
@@ -83,8 +94,10 @@ def main():
     parser.add_argument("--out", type=Path)
     args = parser.parse_args()
     results = {"compiler": run(ROOT, "rustc", "-Vv").decode().strip(), "cases": {}}
-    groups = ("components", "widgets", "art", "motion")
-    lines = [f'{f} = ["cellweft/{f}"]' for f in groups]
+    groups = ("components", "widgets", "art", "motion", "overlays")
+    lines = [f'{f} = ["cellweft/{f}"]' for f in groups if f != "overlays"]
+    # Keep the same custom switch on both sides of the overlays comparison.
+    lines.append('overlays = ["components", "cellweft/overlays"]')
     lines.extend(['unused = ["cellweft/full"]', "full = " + json.dumps(groups)])
     # Local switches on this test binary only. Composition is part of core.
     lines.extend(['composition = []', 'reading = ["composition", "cellweft/art"]'])
@@ -115,6 +128,8 @@ strip = true
             screen = json.loads(run(project, exe, "--memory", "--snapshot"))
             count = len(screen["form"]["nodes"])
             assert count >= 5
+            if flags in ("overlays", "full"):
+                assert screen["dialog"]["kind"] == "splash"
             if flags in ("composition", "reading"):
                 scene = json.loads(run(project, exe, "--memory", "--scene", "108x40"))
                 assert count == 5 and [n["level"] for n in scene["nodes"] if n["role"] == "heading"] == [1, 2]

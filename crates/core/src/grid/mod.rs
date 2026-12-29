@@ -15,6 +15,10 @@ mod controls;
 mod cues;
 mod document;
 mod lines;
+#[cfg(feature = "overlays")]
+mod overlays;
+#[cfg(feature = "overlays")]
+pub use overlays::OverlayFrame;
 mod panes;
 mod prose;
 mod surface;
@@ -215,6 +219,13 @@ impl Region {
 /// terminal clips it. The scrollable interval is [start, end).
 #[derive(Debug, Serialize)]
 pub struct Scene {
+    /// Visible modal bounds. All nodes belong to the foreground scope.
+    #[cfg(feature = "overlays")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub overlay: Option<OverlayFrame>,
+    #[cfg(feature = "overlays")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    flash: Option<Flash>,
     pub version: u64,
     pub cols: u16,
     pub rows: usize,
@@ -239,9 +250,17 @@ pub struct Scene {
     pub feedback: [u32; 2],
     #[serde(skip)]
     cues: crate::Cues,
-    /// Exact bounds after responsive reflow. Dialogs replace the page.
+    /// Bounds of interactive panes. A modal never exposes the underlying panes.
     pub panes: Option<Panes>,
     pub page_layout: crate::PageLayout,
+    /// Priority of the page's own status, independent of a floating notice.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub status_error: bool,
+    // A modal shows the page status but may retain the serial of the last
+    // spoken banner. Keep cache validation independent of announcements.
+    #[cfg(feature = "overlays")]
+    #[serde(skip)]
+    status_serial: u32,
     pub notice: Notice,
     pub task: Option<Progress>,
     pub dirty: bool,
@@ -277,7 +296,29 @@ pub struct Scene {
     revision: u64,
 }
 
+/// A viewport-pinned, pointer-transparent plane. Its ink uses local cells.
+/// Zero remaining time means persistent. Expiry is independent of motion.
+#[derive(Debug, Serialize)]
+pub struct Flash {
+    pub serial: u32,
+    pub remaining_ms: u32,
+    #[serde(flatten)]
+    pub rect: Cells,
+    pub ink: Vec<Ink>,
+}
+
 impl Scene {
+    /// Hosts can support optional banners without enabling the feature.
+    pub fn flash(&self) -> Option<&Flash> {
+        #[cfg(feature = "overlays")]
+        {
+            self.flash.as_ref()
+        }
+        #[cfg(not(feature = "overlays"))]
+        {
+            None
+        }
+    }
     /// Include the measured viewport and resolved style when inspecting
     /// breakpoints, without sending them in every frame on mobile or Web.
     pub fn diagnostic(&self) -> impl Serialize + '_ {

@@ -1,5 +1,5 @@
 use crate::style::rgb;
-use cellweft_core::grid::{Cells, Event, Region, Scene};
+use cellweft_core::grid::{Cells, Event, Ink, Region, Scene};
 use eframe::egui::{
     self, Context, FontId, Id, Key, Pos2, Rect, Sense, Stroke, StrokeKind, TextEdit, UiBuilder,
     WidgetInfo, WidgetType,
@@ -53,6 +53,7 @@ pub(super) struct Local {
     pub reveal: bool,
     pub scope: &'static str,
     pub page: String,
+    pub scroll_row: usize,
     press: Option<(u64, Pos2)>,
     // egui stops reporting clicks after its long-press timeout. Remember
     // which visible button actually captured the primary press instead of
@@ -250,16 +251,16 @@ impl OpticalBaseline {
     }
 }
 
-fn glyphs(
+fn glyphs<'a>(
     ui: &egui::Ui,
     unit: GridUnit,
     origin: Pos2,
-    scene: &Scene,
+    runs: impl Iterator<Item = &'a Ink>,
     rows: &std::ops::Range<usize>,
     baseline: &mut Option<OpticalBaseline>,
 ) {
     let p = ui.painter();
-    for ink in scene.all_ink() {
+    for ink in runs {
         if !rows.contains(&ink.rect.y) {
             continue;
         }
@@ -329,7 +330,7 @@ fn semantics(r: &egui::Response, n: &Region, scene: &Scene) {
         "heading" => Role::Heading,
         "read" => Role::Label,
         "status" if n.id == "progress" => Role::ProgressIndicator,
-        "status" if scene.notice.error => Role::Alert,
+        "status" if scene.status_error => Role::Alert,
         "status" => Role::Status,
         _ => Role::Button,
     };
@@ -366,7 +367,7 @@ fn semantics(r: &egui::Response, n: &Region, scene: &Scene) {
                 node.set_numeric_value(task.percent.into());
             }
         } else if n.role == "status" {
-            node.set_live(if scene.notice.error {
+            node.set_live(if scene.status_error {
                 accesskit::Live::Assertive
             } else {
                 accesskit::Live::Polite
@@ -573,7 +574,7 @@ pub(super) fn draw(
                 let margin = ((ui.available_width() - size.x) * 0.5).max(0.);
                 let origin = ui.cursor().min + vec2(margin, -(rows.start as f32) * unit.line);
                 ui.set_min_height(size.y);
-                glyphs(ui, unit, origin, scene, &rows, &mut baseline);
+                glyphs(ui, unit, origin, scene.all_ink(), &rows, &mut baseline);
                 for node in &scene.nodes {
                     if !rows.contains(&node.rect.y) {
                         continue;
@@ -747,12 +748,13 @@ pub(super) fn draw(
             let end = scene.rows - scene.footer;
             let mut body = ui.max_rect();
             body.max.y -= scene.footer as f32 * unit.line;
-            ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
+            let scroll = ui.scope_builder(UiBuilder::new().max_rect(body), |ui| {
                 ui.set_clip_rect(body.intersect(ui.clip_rect()));
-                egui::ScrollArea::vertical()
+                let scroller = egui::ScrollArea::vertical()
                     .id_salt(("cw-scroll", scene.scope, &scene.page))
                     .auto_shrink([false, false])
                     .show(ui, |ui| band(ui, 0..end));
+                (scroller.state.offset.y / unit.line).round() as usize
             });
             if scene.footer != 0 {
                 let mut footer = ui.max_rect();
@@ -760,6 +762,33 @@ pub(super) fn draw(
                 ui.scope_builder(UiBuilder::new().max_rect(footer), |ui| {
                     ui.set_clip_rect(footer.intersect(ui.clip_rect()));
                     band(ui, end..scene.rows);
+                });
+            }
+            if scene.scope == "main" {
+                local.scroll_row = scroll.inner;
+            }
+            if let Some(flash) = scene.flash() {
+                let margin = ((body.width() - f32::from(scene.cols) * unit.cell) * 0.5).max(0.);
+                let rect = bounds(unit, body.min + vec2(margin, 0.), flash.rect);
+                glyphs(
+                    ui,
+                    unit,
+                    rect.min,
+                    flash.ink.iter(),
+                    &(0..flash.rect.h),
+                    &mut baseline,
+                );
+                // A live status has no hit box or tab stop. Its accessible
+                // text stays complete even when the visual row is clipped.
+                ctx.accesskit_node_builder(Id::new("cw-flash"), |node| {
+                    let urgent = scene.notice.error;
+                    node.set_role(if urgent { Role::Alert } else { Role::Status });
+                    node.set_live(if urgent {
+                        accesskit::Live::Assertive
+                    } else {
+                        accesskit::Live::Polite
+                    });
+                    node.set_label(scene.notice.text.as_str());
                 });
             }
         });

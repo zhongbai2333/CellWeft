@@ -4,14 +4,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.node.RootForTest
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getAllSemanticsNodes
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,9 +31,16 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class CellWeftTest {
     @get:Rule val ui = createAndroidComposeRule<TestHostActivity>()
+    private lateinit var root: RootForTest
 
     private fun mount(content: @Composable () -> Unit) {
-        ui.activityRule.scenario.onActivity { it.mount(content) }
+        ui.activityRule.scenario.onActivity { host ->
+            host.mount {
+                val view = LocalView.current
+                SideEffect { root = view as RootForTest }
+                content()
+            }
+        }
         ui.waitForIdle()
     }
 
@@ -45,20 +57,41 @@ class CellWeftTest {
     private fun read(id: String, value: String) = node(id).assert(hasStateDescription(value))
     private fun status(text: String) = node("status").assert(hasContentDescription(text, substring = true))
     private fun enter(value: String, id: String = "edit") {
-        // Keyboard insets may recompose the document between two actions.
-        // Wait for the intended editor, never whichever input is still mounted.
-        // BasicTextField owns this action. Query it directly so the test
-        // thread never merges its decorating children during IME relayout.
+        // IME insets can still change between idle checks. Resolve the focused
+        // editor and run its public SetText action in the same UI-thread turn
+        // so that layout and the test never observe Compose state concurrently.
         val editor = hasTestTag(id) and hasSetTextAction() and isFocused()
         ui.waitUntil(5000) {
-            ui.onAllNodes(editor, useUnmergedTree = true).fetchSemanticsNodes().size == 1
+            ui.runOnUiThread {
+                val input = root.semanticsOwner.getAllSemanticsNodes(mergingEnabled = false)
+                    .singleOrNull(editor::matches) ?: return@runOnUiThread false
+                check(input.config[SemanticsActions.SetText].action?.invoke(AnnotatedString(value)) == true)
+                true
+            }
         }
-        ui.onNode(editor, useUnmergedTree = true).performTextReplacement(value)
+        ui.waitForIdle()
     }
     private fun command(name: String) {
         node("find").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         enter(name, "search")
         ui.onNode(hasContentDescription(name) and hasClickAction()).performScrollTo().performClick()
+    }
+
+    @Test fun modalOwnsTargetsAndBannerNeverBecomesAButton() {
+        open("layers")
+        ui.waitUntil(8000) { ui.onAllNodesWithTag("field:review").fetchSemanticsNodes().isNotEmpty() }
+        tap("field:dock")
+        node("field:review").assertDoesNotExist()
+        tap("pick:1")
+        tap("field:review")
+        node("field:ping").assertDoesNotExist()
+        node("pick:0").assertHeightIsAtLeast(48.dp).assertHasClickAction()
+        tap("back")
+        tap("field:review")
+        tap("pick:0")
+        node("cw-flash").assertContentDescriptionEquals("交接单已确认").assertHasNoClickAction()
+        node("field:ping").assertHasClickAction()
+        ui.waitUntil(6000) { ui.onAllNodesWithTag("cw-flash").fetchSemanticsNodes().isEmpty() }
     }
 
     @Test fun pageAndDisclosureSurviveRecreationAndBackRestoresTheParent() {

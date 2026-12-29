@@ -12,7 +12,9 @@ export function metrics(app) {
   const line = Math.max(24, Math.ceil(font * 1.5));
   const rh = coarse && line >= 40 ? Math.max(48, line) : line;
   const view = window.visualViewport;
-  const height = view && view.scale === 1 ? Math.min(innerHeight, view.height) : innerHeight;
+  const viewport = view && view.scale === 1 ? Math.min(innerHeight, view.height) : innerHeight;
+  const body = getComputedStyle(document.body);
+  const height = viewport - parseFloat(body.paddingTop) - parseFloat(body.paddingBottom);
   return {
     cw, rh, font:Math.min(font, cw * 2), family:style.fontFamily,
     // The ABI uses two unsigned 16-bit dimensions.
@@ -70,7 +72,15 @@ export function paint(container, scene, {cw, rh, font, family = 'ui-monospace, M
   const ink = system && system.color;
   const across = Math.ceil(scene.cols / colCount);
   const pieces = Array.from({length:across * Math.ceil(scene.rows / rowCount)}, () => []);
+  // A tinted, inactive backdrop has no reliable forced-colors equivalent.
+  // In that mode draw only the active panel and its outline.
+  let behind = system && scene.overlay;
   for (const run of scene.ink) {
+    if (behind) {
+      if (run.text || run.x !== behind.x || run.y !== behind.y ||
+          run.w !== behind.w || run.h !== behind.h) continue;
+      behind = false;
+    }
     const first = Math.floor(run.y / rowCount);
     const last = Math.floor((run.y + run.h - 1) / rowCount);
     const left = Math.floor(run.x / colCount);
@@ -257,4 +267,55 @@ export function reconcile(container, scene, {cw, rh}) {
   }
   for (const el of previous.values()) el.remove();
   return nodes;
+}
+
+// Decorative only. The existing live region announces the full, unclipped
+// message. Its lifetime is independent of scrolling and animation frames.
+const bars = new WeakMap();
+export function flashBar(terminal, scene, unit) {
+  const f = scene.flash;
+  let bar = bars.get(terminal);
+  if (bar && (!f || bar.serial !== f.serial)) {
+    bar.dismiss();
+    bar = null;
+  }
+  if (!f) return;
+  if (!bar) {
+    const node = document.createElement('div');
+    node.className = 'ink cw-flash';
+    node.setAttribute('aria-hidden','true');
+    terminal.appendChild(node);
+    const place = () => {
+      const {left, top, w, h, bottom} = bar;
+      const active = document.activeElement;
+      const rect = terminal.contains(active) && active !== terminal && active.getBoundingClientRect();
+      const hits = y => rect && rect.left < left+w && rect.right > left &&
+        rect.top < y+h && rect.bottom > y;
+      const y = hits(top) ? bottom : top;
+      node.hidden = !!hits(y);
+      node.style.top = y + 'px';
+    };
+    let timer;
+    const dismiss = () => {
+      clearTimeout(timer);
+      node.remove();
+      bars.delete(terminal);
+      terminal.removeEventListener('focusin', place);
+      removeEventListener('scroll', place);
+    };
+    bar = {serial:f.serial,node,place,dismiss};
+    bars.set(terminal,bar);
+    terminal.addEventListener('focusin',place);
+    addEventListener('scroll',place,{passive:true});
+    if (f.remaining_ms) timer = setTimeout(dismiss,f.remaining_ms);
+  }
+  const {cw,rh} = unit;
+  const x = terminal.getBoundingClientRect().left + f.x*cw;
+  const inset = parseFloat(getComputedStyle(document.body).paddingTop);
+  const top = inset + f.y*rh;
+  const bottom = inset + (unit.rows-f.y-f.h)*rh;
+  Object.assign(bar,{left:x,top,bottom,w:f.w*cw,h:f.h*rh});
+  Object.assign(bar.node.style,{left:x+'px',width:bar.w+'px',height:bar.h+'px'});
+  bar.place();
+  paint(bar.node,{cols:f.w,rows:f.h,ink:f.ink,theme:scene.theme},unit);
 }

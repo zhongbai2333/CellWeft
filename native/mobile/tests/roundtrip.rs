@@ -369,3 +369,44 @@ fn heading_levels_and_readings_survive_reflow_across_the_mobile_abi() {
         request(json!({"op":"close","handle":h}));
     }
 }
+
+#[test]
+fn mobile_overlay_lifecycle_uses_independent_clocks_and_the_current_route_only() {
+    let h = &request(json!({"op":"open","app":"layers"}))["handle"];
+    let timed = |now: u64, event: Value| {
+        request(json!({
+            "op":"frame","handle":h,"metrics":{"cols":40,"rows":31,"min_w":6,"min_h":2},
+            "now_ms":now,"reduced":true,"scroll_row":0,"event":event
+        }))
+    };
+    let intro = timed(40, Value::Null);
+    assert_eq!(intro["scene"]["scope"], "splash");
+    assert!(intro["scene"]["next_ms"].is_null());
+    assert!(node(&intro, "back")["h"].as_u64().unwrap() >= 2);
+    let main = timed(50, hit(&intro, "back", None));
+    assert!(main["scene"]["task"]["ticket"].is_number());
+    let panel = timed(60, hit(&main, "field:review", None));
+    assert_eq!(panel["scene"]["overlay"]["placement"], "bottom");
+    assert_eq!(panel["scene"]["scope"], "popup");
+    assert!(
+        panel["scene"]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|n| !n["id"].as_str().unwrap().starts_with("field:"))
+    );
+    assert_eq!(
+        timed(70, hit(&main, "field:ping", None))["effect"],
+        "rejected"
+    );
+    let bar = timed(80, hit(&panel, "pick:0", None));
+    assert_eq!(bar["scene"]["focus"], "field:review");
+    assert_eq!(bar["scene"]["flash"]["remaining_ms"], 3000);
+    assert_eq!(bar["scene"]["notice"]["text"], "交接单已确认");
+    assert_eq!(
+        timed(2900, Value::Null)["scene"]["flash"]["remaining_ms"],
+        180
+    );
+    assert!(timed(3080, Value::Null)["scene"]["flash"].is_null());
+    request(json!({"op":"close","handle":h}));
+}

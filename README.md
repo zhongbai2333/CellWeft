@@ -28,6 +28,7 @@ cargo run --locked -p cellweft-studio -- --memory
 |---|---|
 | 从一开始就使用线性模式 | `cargo run --locked -p cellweft-studio -- --accessible --memory` |
 | 字符画、表格和动画 | `cargo run --locked -p cellweft-gallery -- --memory` |
+| 可跳过的开屏、确认框和横幅 | `cargo run --locked -p cellweft-gallery --example layers -- --memory` |
 | 逐步导航、后台任务和取消 | `cargo run --locked -p cellweft-gallery --example flow -- --memory` |
 | egui 桌面窗口 | `cargo run --locked --manifest-path native/Cargo.toml -p cellweft-egui --example studio -- --memory` |
 
@@ -91,7 +92,7 @@ cargo install wasm-bindgen-cli --version 0.2.131 --locked
 python3 scripts/preview.py --studio
 ```
 
-`target/site` 可作为静态目录部署，网页运行无需 Node.js。预览仅监听本机，Ctrl+C 停止。可加 `--gallery`、`--monitor`、`--adjust`、`--flow`、`--profile`、`--no-open` 或 `--port 0`。默认端口下可打开[潮汐观测站](http://127.0.0.1:8080/gallery/)、[排版工作台](http://127.0.0.1:8080/studio/)、[阅读样式](http://127.0.0.1:8080/)和[个人资料](http://127.0.0.1:8080/profile/)。旧 `--grid` 参数和 `?view=grid` 链接仍可使用。
+`target/site` 可作为静态目录部署，网页运行无需 Node.js。预览仅监听本机，Ctrl+C 停止。可加 `--gallery`、`--monitor`、`--adjust`、`--flow`、`--layers`、`--profile`、`--no-open` 或 `--port 0`。默认端口下可打开[潮汐观测站](http://127.0.0.1:8080/gallery/)、[排版工作台](http://127.0.0.1:8080/studio/)、[阅读样式](http://127.0.0.1:8080/)和[个人资料](http://127.0.0.1:8080/profile/)。旧 `--grid` 参数和 `?view=grid` 链接仍可使用。
 
 [完整的打包步骤](docs/EXAMPLES.md#打包终端和-web-示例) · [已有 Rust 项目接入](docs/GUIDE.md#在现有项目里接入终端与-web)
 
@@ -100,7 +101,7 @@ python3 scripts/preview.py --studio
 | 目标 | 入口 |
 |---|---|
 | 定义页面和视觉层级 | [布局与样式](docs/LAYOUT.md) · [构图预设](docs/COMPOSITION.md) · [控件辨识](docs/INTERACTION.md) |
-| 编写新的交互 | [控件、字符画与动画](docs/COMPONENTS.md) · [导航、恢复与任务](docs/NAVIGATION.md) |
+| 编写新的交互 | [控件、字符画与动画](docs/COMPONENTS.md) · [导航、恢复与任务](docs/NAVIGATION.md) · [覆盖层、开屏与横幅](docs/OVERLAYS.md) |
 | 试用一套多页流程 | [离线书目样板](integration/downloader/README.md) · [迁移清单](integration/downloader/MIGRATION.md) |
 | 参与开发 | [贡献说明](CONTRIBUTING.md) · [架构](docs/ARCHITECTURE.md) · [路线图](docs/ROADMAP.md) · [验证记录](docs/VERIFICATION.md) |
 

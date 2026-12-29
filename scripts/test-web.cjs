@@ -5,7 +5,7 @@ const scenarios = {...require('./web/flows.cjs'), ...require('./web/edge.cjs'),
   ...require('./web/mobile.cjs'), ...require('./web/layout.cjs'), ...require('./web/responsive.cjs'),
   ...require('./web/gallery.cjs'), ...require('./web/cues.cjs'),
   ...require('./web/priorities.cjs'), ...require('./web/composition.cjs'),
-  ...require('./web/baseline.cjs'), ...require('./web/navigation.cjs')};
+  ...require('./web/baseline.cjs'), ...require('./web/navigation.cjs'), ...require('./web/overlays.cjs')};
 
 async function main() {
   const server = await serve();

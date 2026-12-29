@@ -1,5 +1,5 @@
 import init, {cw_frame_at, cw_animate, cw_state, cw_event, cw_step, Effect} from './cellweft.js';
-import {metrics, bands, paint, reconcile, resetFonts, rgb} from './grid.js';
+import {metrics, bands, paint, flashBar, reconcile, resetFonts, rgb} from './grid.js';
 
 const byId = id => document.getElementById(id);
 const app = byId('app'), terminal = byId('terminal');
@@ -150,7 +150,7 @@ async function start() {
     const live = byId(scene.notice.error ? 'error' : 'notice');
     byId(scene.notice.error ? 'notice' : 'error').textContent = '';
     live.textContent = scene.notice.text;
-    const quiet = !!statusVisible() || pending() || (before?.scope === 'edit' && !scene.notice.error && (op === 'cancel' || op === 'key:back')) || (scene.task && !!nodes.get('progress') &&
+    const quiet = !!scene.flash || scene.scope === 'splash' || !!statusVisible() || pending() || (before?.scope === 'edit' && !scene.notice.error && (op === 'cancel' || op === 'key:back')) || (scene.task && !!nodes.get('progress') &&
       !scene.notice.error && scene.notice.text.startsWith('已开始')) || scene.notice.text === '就绪'
       || (before && before.page !== scene.page && !scene.notice.error)
       || (scene.task && !scene.notice.error && scene.notice.text.startsWith('进度 '));
@@ -233,7 +233,8 @@ async function start() {
     dimensions = metrics(app);
     const {cw, rh, cols, rows, minW, minH} = dimensions;
     paintedAt = performance.now();
-    scene = JSON.parse(cw_frame_at(cols,rows,minW,minH,paintedAt,reduced.matches));
+    scene = JSON.parse(cw_frame_at(cols,rows,minW,minH,paintedAt,reduced.matches,
+      before?.scope === 'main' ? Math.round(previousY / previousHeight) : undefined));
     if (contact && contact.version !== scene.version) cancelContact();
     [body,footer] = bands(scene);
     const [hover, pressed] = scene.feedback;
@@ -266,10 +267,10 @@ async function start() {
     nodes = new Map([...reconcile(byId('controls'),body,dimensions),
       ...reconcile(dock.querySelector('.controls'),footer,dimensions)]);
     const changedPage = before && scene.page !== before.page;
-    const entered = before && (changedPage || scene.scope !== before.scope);
+    const entered = before ? (changedPage || scene.scope !== before.scope) : modal();
     if (entered) {
       composing = false;
-      if (before.scope === 'main') offsets.set(before.page, previousY / previousHeight);
+      if (before?.scope === 'main') offsets.set(before.page, previousY / previousHeight);
       scrollTo(0,modal() ? 0 : (offsets.get(scene.page) || 0) * rh);
       if (pending()) {
         focus('edit');
@@ -282,7 +283,7 @@ async function start() {
       if (effect === Effect.Rejected && pending()) focus('edit');
       else if (op === 'key:back' || (op === 'back' && !modal())
         || (previousFocus && !nodes.has(previousFocus) && !modal()) || op.startsWith('nav:') || ['key:up','key:down','key:left','key:right','key:undo','key:redo','undo','redo'].includes(op)
-        || (scene.notice.error && (['save','key:save'].includes(op)
+        || (!scene.flash && scene.status_error && (['save','key:save'].includes(op)
             || (before.notice.serial !== scene.notice.serial && nodes.get(scene.focus)?.getAttribute('aria-invalid') === 'true')))) {
         if (scene.scope === 'palette') nodes.get(scene.focus)?.scrollIntoView({block:'nearest'});
         else focus(scene.focus);
@@ -298,6 +299,7 @@ async function start() {
       if (before.task && !scene.task && !modal() && document.activeElement === document.body) focus(scene.focus);
     }
     paintScene();
+    flashBar(terminal,scene,dimensions);
     notify(before, op);
     syncHistory();
     schedule();
@@ -417,7 +419,7 @@ async function start() {
     if (e.target.closest('button,a') && ['Enter',' '].includes(key)) return;
     let action;
     if (modal()) {
-      if (!['palette','choose','tasks','task','quit','discard'].includes(scene.scope)) return;
+      if (!['palette','choose','tasks','task','quit','discard','popup','splash'].includes(scene.scope)) return;
       action = {ArrowUp:'up',ArrowDown:'down',Enter:'enter'}[key];
     } else if (cmd) {
       action = {k:'find',z:e.shiftKey ? 'redo' : 'undo',y:'redo'}[key.toLowerCase()];

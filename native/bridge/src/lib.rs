@@ -41,6 +41,7 @@ enum Operation {
         #[serde(default)]
         phase: usize,
         now_ms: Option<u64>,
+        scroll_row: Option<usize>,
         #[serde(default)]
         reduced: bool,
         event: Option<Event>,
@@ -164,11 +165,15 @@ fn run(text: &str, factory: Factory) -> Result<String, &'static str> {
                 metrics,
                 phase,
                 now_ms,
+                scroll_row,
                 reduced,
                 event,
                 ticket,
             } => {
                 let host = sessions.get_mut(&handle).ok_or(missing)?;
+                if let Some(row) = scroll_row {
+                    host.set_scroll_row(row);
+                }
                 let effect = match (event, ticket) {
                     (Some(input), None) => host.event_at(metrics, input),
                     (None, Some(ticket)) => host.tick(ticket),

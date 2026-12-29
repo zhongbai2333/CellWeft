@@ -84,3 +84,5 @@ html { scroll-padding-bottom:calc(var(--footer,0px) + env(safe-area-inset-bottom
   #examples a { color:LinkText; text-decoration:underline }
   #notice,#error { color:CanvasText; background:Canvas }
 }
+
+.ink.cw-flash { position:fixed; inset:auto; z-index:3; pointer-events:none }

@@ -1,5 +1,17 @@
 # 验证记录
 
+## 覆盖层、开屏与横幅
+
+2026 年 12 月 29 日，以[灯塔交接](OVERLAYS.md)和小型表单核对各端的同一组行为。基础 Rust 工作区启用全部功能时通过 188 项。体积对照见[平台测量](PLATFORMS.md#覆盖层开屏与横幅的体积变化)。
+
+- [核心](../crates/core/tests/overlays.rs)覆盖窄屏停靠、锚点、滚动背景、整页回退、按钮命令、过期点击、任务取消、跳过开屏、静态末帧、横幅计时和分组。同一条提醒打开弹窗前后使用相同的事件序号，弹窗里收到的新提醒回到主页面才显示。
+- [终端与逐行模式](../crates/cellweft/tests/layers.rs)检查 24 列 6 行的小窗口、翻页、减少动态效果、横幅到期、遮罩点击和完整文本。基础脚本还检查了 11 组终端、管道和逐行操作，10 种核心功能组合的普通依赖树相同。
+- Chromium 158、WebKit 27.2 和 Firefox 162 各通过 29 组[浏览器场景](../scripts/test-web.cjs)。[覆盖层测试](../scripts/web/overlays.cjs)检查键盘循环、返回触发点、手机触摸、屏幕缩放、读屏区域写入、横幅到期与浏览历史。Chromium 另测强制颜色。用 axe 4.11 检查开屏、弹窗和提醒。自动检查只能覆盖一部分无障碍问题。
+- 原生 Rust 工作区 41 项通过。egui 使用 AccessKit 树检查前景按钮、原校验错误与新横幅的优先级。Android API 35 ARM64 模拟器通过 22 项，iPhone 17e 模拟器通过 20 项。手机检查包括 48 dp 或 48 pt 目标尺寸及返回原表单。Android 的 arm64-v8a 和 x86_64 打包产物通过 16 KiB 对齐检查。
+- 两组 [check-targets.sh](../scripts/check-targets.sh) 共 16 个编译检查，含 Windows、Linux、macOS、WebAssembly、Android 和 iOS。Windows 和 Linux 本次仅做交叉编译检查。没有使用实体手机或让用户试用读屏软件，人工步骤见[无障碍验收](ACCESSIBILITY.md#开屏选择和提醒)。
+
+Android 复测中，软键盘改变布局时，测试线程与界面线程同时读取 Compose 语义树，导致一次命令搜索失败。测试辅助函数现在在界面线程内一次完成焦点检查和 `SetText` 操作。原用例连续单跑 3 次和整套 22 项均通过。此调整只影响测试。
+
 ## 多页交互与离线检索
 
 [交互指南](NAVIGATION.md)从两页日志开始，[离线检索](../integration/downloader/README.md)演示多个来源页、按书独立草稿、排队和定向取消。测试分为三层。

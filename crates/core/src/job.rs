@@ -55,6 +55,11 @@ pub struct TaskRecord {
     pub message: String,
 }
 pub enum Response {
+    /// A temporary choice or confirmation in the current page's context.
+    #[cfg(feature = "overlays")]
+    Popup(crate::Popup),
+    #[cfg(feature = "overlays")]
+    Toast(crate::Toast),
     #[cfg(feature = "components")]
     Navigate {
         page: String,

@@ -30,6 +30,8 @@ TASKS = {
     "14-Web调节灯光": "python3 app/scripts/preview.py --adjust",
     "15-日志导出": "app/target/release/examples/flow --memory",
     "16-Web日志导出": "python3 app/scripts/preview.py --flow",
+    "17-灯塔交接": "app/target/release/examples/layers --memory",
+    "18-Web灯塔交接": "python3 app/scripts/preview.py --layers",
 }
 GUIDE = """CellWeft 本机试用
 
@@ -52,7 +54,7 @@ Web 预览仅在本机 8080 端口运行，结束时回到终端按 Ctrl+C。端
 def main():
     parser = argparse.ArgumentParser(description="组装本机离线示例，请先构建 release 和 Web")
     parser.add_argument("output", type=Path, default=DEFAULT, nargs="?")
-    parser.add_argument("--tasks", action="store_true", help="附带值守、调节与多页日志导出的终端和 Web 示例")
+    parser.add_argument("--tasks", action="store_true", help="附带值守、调节、日志导出与灯塔交接的终端和 Web 示例")
     args = parser.parse_args()
     if not (MAC or sys.platform.startswith("linux")):
         parser.error("此脚本用于 macOS 或 Linux 上的本机预览")
@@ -63,10 +65,12 @@ def main():
     launchers = LAUNCHERS.copy()
     guide = GUIDE
     if args.tasks:
-        pages += ["monitor/", "adjust/", "flow/"]
-        files += ["target/release/examples/" + name for name in ("monitor", "adjust", "flow")]
+        tasks = ("monitor", "adjust", "flow", "layers")
+        pages += [name + "/" for name in tasks]
+        files += ["target/release/examples/" + name for name in tasks]
         launchers.update(TASKS)
         guide += "\n11 至 14 用同一份数据比较值守和调节。15 和 16 可逐步查看日志、展开选项并在模拟导出时返回。\n"
+        guide += "17 和 18 可以跳过开屏，选择提醒位置，检查交接单并试发横幅。\n"
     files += ["target/site/" + prefix + name for prefix in pages for name in assets]
     for name in files:
         if not (ROOT / name).is_file():

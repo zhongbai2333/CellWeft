@@ -28,6 +28,9 @@ impl Event {
 /// never round trip through the model, only confirmed input does.
 #[derive(Default)]
 pub struct Surface {
+    scroll: Option<usize>,
+    #[cfg(feature = "overlays")]
+    flash: super::overlays::FlashClock,
     current: Option<Scene>,
     // Invalidation can drop the scene during IME input. Keep the owner until
     // the next render so a resize preserves the editor, a new document does not.
@@ -37,6 +40,11 @@ pub struct Surface {
     version: u64,
 }
 impl Surface {
+    /// First visible body row, in cells, captured before opening a modal.
+    /// A host without a scroll offset can omit this and follow form focus.
+    pub fn set_scroll_row(&mut self, row: usize) {
+        self.scroll = Some(row);
+    }
     pub fn render(&mut self, s: &Session, metrics: Metrics, phase: usize) -> &Scene {
         self.show(s, metrics, FrameTime::snapshot(phase), false)
     }
@@ -71,10 +79,14 @@ impl Surface {
         {
             let doc = self.current.as_mut().unwrap();
             doc.advance(time);
+            #[cfg(feature = "overlays")]
+            self.flash.expire(doc, s, time.millis);
             return doc;
         }
         let previous = self.current.as_ref().filter(|old| !old.clock.is_snapshot());
-        let mut doc = Scene::build(s, metrics, time, tty, editing, previous);
+        let mut doc = Scene::build(s, metrics, time, tty, editing, previous, self.scroll);
+        #[cfg(feature = "overlays")]
+        self.flash.present(&mut doc, s, time.millis, self.scroll);
         // Dismissing a toolbar dialog returns to its trigger. Following a
         // search result deliberately moves focus to the chosen field instead.
         if doc.scope == "main"

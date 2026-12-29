@@ -96,8 +96,12 @@ impl Desktop {
         let time =
             cellweft_core::grid::FrameTime::at((now * 1000.) as u64).reduced(self.reduced_motion);
         let view = self.session().view_token().clone();
+        if self.input.scope == "main" {
+            self.host.set_scroll_row(self.input.scroll_row);
+        }
         let scene = self.host.render_at(metrics, time);
-        if let Some(delay) = scene.next_ms
+        let expiry = scene.flash().map(|f| f.remaining_ms).filter(|ms| *ms > 0);
+        if let Some(delay) = scene.next_ms.into_iter().chain(expiry).min()
             && !ctx.input(|i| i.viewport().minimized.unwrap_or(false))
         {
             ctx.request_repaint_after(Duration::from_millis(delay.into()));
@@ -160,12 +164,12 @@ impl Desktop {
                         | "undo"
                         | "redo"
                 );
-            let prior_notice = self.session().notice().serial;
+            let prior_notice = self.session().status().serial;
             let result = self.host.event(event);
             self.exit |= result == Effect::Exit;
             self.input.reveal |= reveal
-                || (prior_notice != self.session().notice().serial
-                    && self.session().notice().error
+                || (prior_notice != self.session().status().serial
+                    && self.session().status().error
                     && !self.session().errors().is_empty())
                 || result == Effect::Rejected;
             ctx.request_repaint();

@@ -20,7 +20,7 @@ pub fn run(default: &str) -> Result<(), Box<dyn Error>> {
             }
             Some("--help" | "-h") => {
                 println!(
-                    "{default} [--app studio|settings|profile|gallery|monitor|adjust|flow] [--no-motion] [--memory | --state FILE]"
+                    "{default} [--app studio|settings|profile|gallery|monitor|adjust|flow|layers] [--no-motion] [--memory | --state FILE]"
                 );
                 return Ok(());
             }

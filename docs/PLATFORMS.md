@@ -1,6 +1,6 @@
 # 构建桌面、Android 和 iOS
 
-从 [多平台模板](GUIDE.md) 开始最快。以下命令在 **CellWeft 仓库根目录** 执行，构建四个离线示例、两个任务对照页和一个多页流程。自有项目请在应用根目录使用 `./cw`。
+从 [多平台模板](GUIDE.md) 开始最快。以下命令在 **CellWeft 仓库根目录** 执行，构建四个离线示例、两个任务对照页、多页流程与开屏交互示例。自有项目请在应用根目录使用 `./cw`。
 
 | 目标 | UI 工具包 | 示例项目 | 需要的运行环境 |
 |---|---|---|---|
@@ -17,7 +17,7 @@
 
 ### 多页导航与任务管理
 
-将下方命令中的 `monitor` 换为 `flow`，即可在各端体验同一份日志导出流程。桌面还可以直接使用 `--example flow`，或用 `python3 scripts/package-desktop.py --demo flow` 打包。示例只在会话内模拟进度。离线书目样板有[单独的移动工程生成命令](../integration/downloader/README.md#生成独立的手机工程)。
+将下方命令中的 `monitor` 换为 `layers` 可以体验[灯塔交接](OVERLAYS.md)，支持 `--example layers` 和 `--demo layers`。换为 `flow`，即可在各端体验同一份日志导出流程。桌面还可以直接使用 `--example flow`，或用 `python3 scripts/package-desktop.py --demo flow` 打包。示例只在会话内模拟进度。离线书目样板有[单独的移动工程生成命令](../integration/downloader/README.md#生成独立的手机工程)。
 
 ### 在同一宿主比较两种构图
 
@@ -40,7 +40,7 @@ cargo run --manifest-path native/Cargo.toml --locked -p cellweft-egui --example 
 cargo build --manifest-path native/Cargo.toml --locked -p cellweft-egui --release --example studio
 ```
 
-默认生成 `native/target/release/examples/studio`，Windows 后缀为 `.exe`。参数 `--app studio|settings|profile|gallery|monitor|adjust|flow` 选择页面，`--state FILE` 可指定文件。加 `--no-motion` 可以直接以静止画面启动。终端与桌面同一应用默认共享本机配置，`--memory` 用于临时试验。两个独立窗口不会实时同步，检测到文件已变动时拒绝覆盖。
+默认生成 `native/target/release/examples/studio`，Windows 后缀为 `.exe`。参数 `--app studio|settings|profile|gallery|monitor|adjust|flow|layers` 选择页面，`--state FILE` 可指定文件。加 `--no-motion` 可以直接以静止画面启动。终端与桌面同一应用默认共享本机配置，`--memory` 用于临时试验。两个独立窗口不会实时同步，检测到文件已变动时拒绝覆盖。
 
 - **macOS**　安装 Xcode 命令行工具。`./scripts/package-macos.sh` 生成本机架构的 `dist/CellWeft.app`。需要通用包时先安装两个 Rust 目标，再运行下面的命令。脚本会生成图标和 Info.plist，完成本地 ad hoc 签名校验。它会拒绝覆盖已有应用。产物未经 Developer ID 签名或公证。
 - **Windows**　可用 MSVC Rust 工具链与 Visual Studio C++ 构建工具运行 Cargo 命令。示例在 release 模式隐藏控制台。运行时优先找系统微软雅黑和黑体。
@@ -129,6 +129,23 @@ struct SettingsPage: View {
 [CellWeftView](../native/ios/Sources/CellWeft/CellWeftView.swift) 的 `.local` 使用应用沙盒中 Application Support 下的 CellWeft 目录。`.memory` 和 `.directory(url)` 支持临时会话和独立工作区。实例更换页面或存储标识会创建新会话。宿主应用管理导航离开、后台与退出，系统终止进程前不保证弹出确认框。需要恢复的内容应明确保存。
 
 参考 [SwiftUI](https://developer.apple.com/documentation/swiftui) 和 [Apple XCFramework 构建说明](https://developer.apple.com/documentation/xcode/creating-a-multi-platform-binary-framework-bundle)。
+
+## 覆盖层、开屏与横幅的体积变化
+
+用 Rust 1.98.0 分别构建 `85f20c0` 和加入[临时界面](OVERLAYS.md)后的同名应用。macOS 为 Apple Silicon 发布版。网页列把每个示例独立打包，分别对 HTML、JS、CSS 和 WebAssembly 做 gzip 9 级压缩后求和。两版使用相同工具链和资源清单。
+
+| 应用与交付物 | 原字节数 | 新字节数 | 增量（字节） |
+|---|---:|---:|---:|
+| 设置页，终端，未开启 `overlays` | 1,243,088 | 1,243,104 | 16 |
+| 设置页，网页 gzip | 204,097 | 205,371 | 1,274 |
+| 组件示例，终端，开启 `full` | 1,546,944 | 1,580,192 | 33,248 |
+| 组件示例，网页 gzip | 296,436 | 308,121 | 11,685 |
+
+设置页也使用共享的网页宿主。以上数据包括宿主改动，不含额外的灯塔交接示例。新功能未引入第三方依赖、字体或动画资源包。若只需要弹窗与横幅，启用 `overlays` 即可。
+
+另用 `python3 scripts/measure-features.py --web` 构建 10 组独立消费者。在同一版框架上，保留同样的五个字段和自定义收藏开关，从 `components` 加入带确认框的按钮、加载任务、开屏和成功横幅后，终端从 1,341,504 变为 1,374,864 字节，增加 33,360 字节。整页 gzip 从 233,472 变为 245,680 字节，增加 12,208 字节。此处包含示例自己的事件处理代码。
+
+复测时分别执行 `cargo build --release --locked -p cellweft-settings` 和 `cargo build --release --locked -p cellweft-gallery`，两者都设 `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`。网页还需设置 `CARGO_PROFILE_RELEASE_STRIP=none`、添加 `--target wasm32-unknown-unknown`，再用 [bundle-web.sh](../scripts/bundle-web.sh) 打包。不要在同一条构建命令中同时选择两个示例，否则 Cargo 会合并功能开关。
 
 ## 交互系统的体积变化
 

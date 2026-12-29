@@ -2,7 +2,7 @@
 
 ## 从多平台模板开始
 
-有前后步骤的应用，可以从 `python3 scripts/new-app.py target/journal --id journal --template flow` 开始。它演示了返回原控件、展开导出选项、离开页面后查看进度和取消。详见[页面导航、状态恢复与后台任务](NAVIGATION.md)。下面使用轻量设置页。
+有前后步骤的应用，可以从 `python3 scripts/new-app.py target/journal --id journal --template flow` 开始。它演示了返回原控件、展开导出选项、离开页面后查看进度和取消。详见[页面导航、状态恢复与后台任务](NAVIGATION.md)。需要开屏、菜单与确认时可选 [`--template layers`](OVERLAYS.md)。下面使用轻量设置页。
 
 在 CellWeft 根目录执行下列命令。需要 Python 3、Rust 和 POSIX shell。各端的额外工具只在编译对应目标时需要，见[构建说明](PLATFORMS.md)。
 

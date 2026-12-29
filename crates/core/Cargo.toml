@@ -13,7 +13,8 @@ components = []
 widgets = ["components"]
 art = ["components"]
 motion = ["components"]
-full = ["widgets", "art", "motion"]
+overlays = ["components"]
+full = ["widgets", "art", "motion", "overlays"]
 
 [dependencies]
 serde.workspace = true
