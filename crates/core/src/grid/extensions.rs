@@ -94,13 +94,9 @@ impl<'a> Painter<'a> {
     }
     /// Draw a single line in a local rectangle. Wide graphemes are indivisible.
     pub fn write(&mut self, rect: Cells, text: &str, color: u32, bold: bool, align: Align) {
-        if let Some(mut r) = self.clip(rect) {
+        if let Some(r) = self.clip(rect) {
             let text = text.split(['\n', '\r']).next().unwrap_or_default();
-            if align == Align::End {
-                r = r.tail(text.width().min(r.w.into()) as u16);
-            }
-            self.scene
-                .write(r, text, color & 0xffffff, bold, align == Align::Center);
+            self.scene.write(r, text, color & 0xffffff, bold, align);
         }
     }
     /// Bind and paint an ordinary action in a single step. A rejected
@@ -130,9 +126,11 @@ impl<'a> Painter<'a> {
             self.color(self.cues.action)
         };
         let start = self.scene.ink.len();
-        self.scene.fill(span, t.surface);
-        if focus && span.w >= 4 && text.width() + 3 <= usize::from(span.w) {
-            span = span.skip(1);
+        self.scene.fill_control(span, 1, t.surface);
+        // Reserve the marker symmetrically so focus cannot shift the label.
+        // In tighter frames finish_focus can replace the opening bracket.
+        if focus && text.width() + 4 <= usize::from(span.w) {
+            span = span.sub(1, span.w - 2);
         }
         let edges = if disabled {
             self.cues.disabled

@@ -95,6 +95,8 @@ pub fn disclosure(id: &str, label: &str, content: impl Into<Block>) -> Block {
 }
 
 /// A full-row button whose accessible name and painted label stay together.
+/// The label is centered by default. For a scan-friendly list, use
+/// `button("book", "红楼梦").button_align(Align::Start).compact_height()`.
 pub fn button(id: &str, label: &str) -> Field {
     let mut field = Field::button(id, label);
     field.presentation = Some(Presentation::Command);

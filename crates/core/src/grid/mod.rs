@@ -21,7 +21,7 @@ mod surface;
 pub use panes::Panes;
 pub use surface::{Event, Surface};
 
-use crate::{Intent, Notice, Progress, Theme};
+use crate::{Align, Intent, Notice, Progress, Theme};
 use serde::{Deserialize, Serialize};
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
@@ -326,7 +326,7 @@ impl Scene {
         }
     }
     fn put(&mut self, rect: Cells, text: &str, color: u32) {
-        self.write(rect, text, color, false, false)
+        self.write(rect, text, color, false, Align::Start)
     }
 
     fn rule(&mut self, rect: Cells) {
@@ -340,12 +340,12 @@ impl Scene {
     }
 
     fn strong(&mut self, rect: Cells, text: &str, color: u32) {
-        self.write(rect, text, color, true, false)
+        self.write(rect, text, color, true, Align::Start)
     }
     fn center(&mut self, rect: Cells, text: &str, color: u32) {
-        self.write(rect, text, color, true, true)
+        self.write(rect, text, color, true, Align::Center)
     }
-    fn write(&mut self, rect: Cells, text: &str, color: u32, bold: bool, center: bool) {
+    fn write(&mut self, rect: Cells, text: &str, color: u32, bold: bool, align: Align) {
         if rect.w == 0 || rect.h == 0 {
             return;
         }
@@ -353,10 +353,13 @@ impl Scene {
         let max = usize::from(rect.w);
         let full: usize = text.graphemes(true).map(UnicodeWidthStr::width).sum();
         let clipped = full > max;
-        let mut x = rect.x;
-        if center && !clipped {
-            x += (max - full) as u16 / 2;
-        }
+        let spare = max.saturating_sub(full) as u16;
+        let mut x = rect.x
+            + match align {
+                Align::Start => 0,
+                Align::Center => spare / 2,
+                Align::End => spare,
+            };
         let limit = rect.right() - u16::from(clipped);
         let mut ascii = String::new();
         let flush = |ink: &mut Vec<Ink>, ascii: &mut String, x: u16| {

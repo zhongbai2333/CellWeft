@@ -157,14 +157,14 @@ impl Scene {
             let marker = self.cues.mark(active);
             let label = format!("{marker} {:02}  {}", i + 1, field.group);
             if active {
-                self.fill(rect, t.surface);
+                self.fill_control(rect, 1, t.surface);
             }
             let tone = if active {
                 self.cues.selected
             } else {
                 self.cues.action
             };
-            self.write(rect, &label, tone.color(t), active, false);
+            self.write(rect, &label, tone.color(t), active, crate::Align::Start);
             let mut link = Region::command(
                 format!("nav:{}", field.id),
                 rect,

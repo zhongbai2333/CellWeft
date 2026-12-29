@@ -101,17 +101,20 @@ impl Scene {
             let color = p.tone.color(self.theme);
             let line = area.line(i);
             if run.first && prefix != 0 && !run.text.is_empty() {
-                self.write(line.sub(x, prefix - 1), p.marker, color, p.bold, false);
+                self.write(
+                    line.sub(x, prefix - 1),
+                    p.marker,
+                    color,
+                    p.bold,
+                    Align::Start,
+                );
             }
-            let mut row = line.sub(x + prefix, width);
+            let row = line.sub(x + prefix, width);
             let text = run.text;
             if i + 1 == lines.height() && lines.truncated {
                 self.put(row, &format!("{text}…"), self.theme.muted);
             } else {
-                if p.alignment == Align::End {
-                    row = row.tail(text.width().min(usize::from(row.w)) as u16);
-                }
-                self.write(row, text, color, p.bold, p.alignment == Align::Center);
+                self.write(row, text, color, p.bold, p.alignment);
                 if run.last
                     && p.rule
                     && p.alignment == Align::Start

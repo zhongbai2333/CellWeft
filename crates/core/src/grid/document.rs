@@ -160,7 +160,7 @@ impl Scene {
                 } else {
                     ("quit", "退出", Intent::Quit)
                 };
-                self.fill(hit, t.surface);
+                self.fill(key, t.surface);
                 self.framed(key, label, self.cues.button, t.warning, true);
                 self.nodes.push(Region::command(id, hit, label, intent));
                 // A gap is optional. Two full touch targets and space for
@@ -583,7 +583,7 @@ impl Scene {
                 h: height,
                 ..area
             };
-            self.fill(rect, t.surface);
+            self.fill_control(rect, 1, t.surface);
             let prefix = if inline_back && area.w < 2 + close_width + self.metrics.min_w {
                 0
             } else {
@@ -680,7 +680,7 @@ impl Scene {
                     t.foreground
                 };
                 if selected {
-                    self.fill(rect, if filled { focus } else { t.surface });
+                    self.fill_control(rect, labels.len(), if filled { focus } else { t.surface });
                 }
                 let first = if labels.len() == 1 {
                     rect

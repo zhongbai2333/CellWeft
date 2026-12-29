@@ -121,14 +121,9 @@ impl Grid {
             {
                 let end = a.x + (u32::from(a.width) * (i + 1) as u32 / 4) as u16;
                 let rect = Rect::new(x, y, end - x, buttons);
-                paint(
-                    f,
-                    rect,
-                    t.accent,
-                    if i % 2 == 0 { t.background } else { t.surface },
-                );
+                let bg = if i % 2 == 0 { t.background } else { t.surface };
                 let cues = s.control_cues(Metrics::touch(a.width, a.height));
-                soft_key(f, rect, label, cues, t);
+                soft_key(f, rect, label, cues, t, bg);
                 self.hits.push(Hit {
                     rect,
                     target: Target::Press(key),

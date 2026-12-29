@@ -8,7 +8,7 @@ use ratatui::{
     Frame,
     layout::{Alignment, Position, Rect},
     style::{Color, Modifier, Style},
-    widgets::{Block, Paragraph},
+    widgets::{Block, Clear, Paragraph},
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -444,9 +444,19 @@ impl Grid {
         }
         for node in &scene.nodes {
             let r = node.rect;
-            let Some(y) = map(r.y) else { continue };
-            let height = (0..r.h)
-                .take_while(|dy| map(r.y + dy) == Some(y + *dy as u16))
+            // A page step can leave the top padding off screen while
+            // the label is still visible. Clip the hit just like its ink.
+            let first = if (scene.start..scene.end).contains(&r.y) {
+                r.y.max(scene.start + offset)
+            } else {
+                r.y
+            };
+            if first >= r.end() {
+                continue;
+            }
+            let Some(y) = map(first) else { continue };
+            let height = (0..r.end() - first)
+                .take_while(|dy| map(first + dy) == Some(y + *dy as u16))
                 .count() as u16;
             let rect = Rect::new(view.x + r.x, y, r.w, height);
             let editor = if node.id == "search" {
@@ -458,7 +468,12 @@ impl Grid {
                     .map(|(id, e)| (Some(id.to_owned()), e))
             };
             if let Some((id, editor)) = editor {
-                edit_line(f, row(rect, 0), editor, t);
+                // An editor replaces the whole idle surface, including a
+                // wrapped prompt. Keep the caret on the same row as the ink.
+                f.render_widget(Clear, rect);
+                paint(f, rect, t.foreground, t.background);
+                let middle = (r.y + (r.h - 1) / 2).clamp(first, first + usize::from(height) - 1);
+                edit_line(f, row(rect, (middle - first) as u16), editor, t);
                 self.hits.push(Hit {
                     rect,
                     target: Target::Caret { id },
@@ -491,8 +506,7 @@ impl Grid {
             };
             let right = tail(controls, 6);
             for (rect, label, delta) in [(left, "  ↑ ", -1), (right, "  ↓ ", 1)] {
-                paint(f, rect, t.accent, t.surface);
-                soft_key(f, rect, label.trim(), scene.cues(), t);
+                soft_key(f, rect, label.trim(), scene.cues(), t, t.surface);
                 self.hits.push(Hit {
                     rect,
                     target: Target::Scroll(delta),
@@ -617,8 +631,7 @@ impl Grid {
                 ..pad
             };
             let bg = if i % 2 == 0 { t.surface } else { t.background };
-            paint(f, rect, t.accent, bg);
-            soft_key(f, rect, label, cues, t);
+            soft_key(f, rect, label, cues, t, bg);
             self.hits.push(Hit {
                 rect,
                 target: Target::Press(key),
@@ -628,9 +641,16 @@ impl Grid {
 }
 fn emphasize(f: &mut Frame, rect: Rect, color: u32, modifier: Modifier) {
     let rect = rect.intersection(f.area());
+    let buffer = f.buffer_mut();
     for y in rect.y..rect.bottom() {
+        // Keep padding clear when underlining the caption.
+        if modifier.contains(Modifier::UNDERLINED)
+            && (rect.x..rect.right()).all(|x| buffer[(x, y)].symbol().trim().is_empty())
+        {
+            continue;
+        }
         for x in rect.x..rect.right() {
-            let cell = &mut f.buffer_mut()[(x, y)];
+            let cell = &mut buffer[(x, y)];
             if cell.bg != rgb(color) {
                 cell.fg = rgb(color);
             }
@@ -638,7 +658,10 @@ fn emphasize(f: &mut Frame, rect: Rect, color: u32, modifier: Modifier) {
         }
     }
 }
-fn soft_key(f: &mut Frame, rect: Rect, label: &str, cues: cellweft_core::Cues, t: &Theme) {
+fn soft_key(f: &mut Frame, rect: Rect, label: &str, cues: cellweft_core::Cues, t: &Theme, bg: u32) {
+    // The second row is still a hit target on short touch terminals.
+    let rect = row(rect, rect.height.saturating_sub(1) / 2);
+    paint(f, rect, t.accent, bg);
     let [a, b] = cues.button;
     let caption = if usize::from(rect.width) >= label.width() + 4 {
         cues.caption(label, false)
@@ -691,7 +714,6 @@ fn strong(f: &mut Frame, a: Rect, s: &str, color: u32) {
     );
 }
 fn edit_line(f: &mut Frame, a: Rect, editor: &Editor, t: &Theme) {
-    paint(f, a, t.foreground, t.background);
     let w = editor.window(a.width);
     put(f, a, w.before, t.foreground);
     let selected = skip(a, w.before.width() as u16);

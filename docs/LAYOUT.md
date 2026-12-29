@@ -172,10 +172,14 @@ pub fn page() -> Session {
 | `margin(2)` | 只指定左右。未指定时根据可用列数分级，满屏模式默认无外边距。极窄时先缩小外边距，尽量留出 14 列和两个触摸目标。短视口压缩上下留白 |
 | `gap(2, 1)` | 栏间两列，同行级内容间一行。`flow(0, …)` 把相关文字放在一起。单行字段错误可以占用原有的一个空行，多行提示继续把内容向下排，避免遮挡 |
 | `control_padding(2)` | 通栏按钮和输入提示左右对称预留两列，焦点符号占用这段空间。字段名和错误正文共用起点。控件较窄时先收紧到一列。整行触摸范围保持不变 |
+| `button_align(Align::Center)` | 操作按钮、主按钮和导航按钮的文字默认按字符格居中。多行逐行计算，焦点符号不挤占正文。输入框、展开项和表单字段名仍从左侧开始 |
+| `.compact_height()` | 单个字段省去宽松模式的额外留白，仍为换行和触摸留足空间。可以用 `button("book", "海上旧书店").button_align(Align::Start).compact_height()` 排列搜索结果 |
 | `value_width(20)` | 为标签右侧的值指定目标宽度。分段选项用完这一列的宽度。步进器按取值上下限预留数字和单位，数字变化时不移动加减按钮 |
 | `frame(content).padding(2, 1)` | 只调整容器内部。嵌套时边框和内边距会累加。若只想区分字重或颜色，可以用 `lead(name).marker("")`、`note(meta).indent(0)` 和普通段落共用左边缘 |
 
-格宽和行高不同，距离按列和行指定。宿主把剩余的不足一格的像素用于居中，并保留安全区域。两侧遇到奇数剩余列时允许相差一列。若使用已有完整 `Style { … }` 字面量，补上 `vertical_margin` 和 `control_padding`，也可使用 `..Style::default()` 继承默认值。
+格宽和行高不同，距离按列和行指定。宿主把剩余的不足一格的像素用于居中，并保留安全区域。两侧遇到奇数剩余列时允许相差一列。`Style::button_align` 可设为 `Align::Start`、`Align::Center` 或 `Align::End`，单个按钮上的设置优先。使用完整结构体字面量时，`Style` 需补上 `button_align`，`FieldStyle` 需补上 `button_align` 和 `compact_height`。也可以用 `..Default::default()` 继承默认值。
+
+终端只能在整行上绘制文字。宽松模式下，单行表单控件上下各留一行，文字和编辑光标都在中间。能按像素居中的宿主保留两行高度。多行标题先按可用列宽换行。触摸模式下，若固定行数使上下无法平分，终端会少画最后一行底色，整块区域仍能点击。自绘区域的 `Painter::fill` 保留开发者给定的矩形。
 
 复查间距时可以按下面的顺序定位问题。
 
@@ -191,11 +195,11 @@ pub fn page() -> Session {
 |---|---|
 | 全局主题 | `.themes(&'static [Theme])` 提供 sRGB 色板。`Tone` 引用语义颜色，随主题切换。保留高对比方案，检查文字与两种底色的对比度 |
 | 操作与层级 | `.toolbar(Toolbar::Compact)` 收起低频全局命令。`.cues()`、`.field_cues()` 和 `.pointer_feedback()` 分别设置全局标记、局部标记和指针反馈配色。看[同一份数据的两种任务布局](INTERACTION.md) |
-| 页面 | `Style::default()` 支持 `.gap(列, 行)`、`.margin(列)`、`.margins(列, 行)`、`.control_padding(列)`、`.value_width(列)`、`.dialog_width(列)`、`.density(...)`、`.text_scale(百分比)`。所有成员也可用结构更新语法配置 |
-| 密度 | `Auto` 在普通指针下按实际分栏、折行、段落和间距测量说明能否放下。触摸默认保留说明。`Compact` 隐去行内帮助。`Comfortable` 每个控件至少两行。错误提示和语义帮助不因紧凑模式丢失 |
+| 页面 | `Style::default()` 支持 `.gap(列, 行)`、`.margin(列)`、`.margins(列, 行)`、`.control_padding(列)`、`.button_align(...)`、`.value_width(列)`、`.dialog_width(列)`、`.density(...)`、`.text_scale(百分比)`。所有成员也可用结构更新语法配置 |
+| 密度 | `Auto` 在普通指针下按实际分栏、折行、段落和间距测量说明能否放下。触摸默认保留说明。`Compact` 隐去行内帮助。`Comfortable` 默认给单行表单控件预留两行，字符终端预留三行。错误提示和语义帮助不因紧凑模式丢失 |
 | 字符和边线 | `.symbols(Symbols::ascii())` 或修改 `Symbols` 中的应用标记、标题前缀、焦点、修改状态、增减和滑杆等字符。单格标记若是双宽字或控制字符，回退到默认字符。`Border` 可选 `None`、`Single`、`Rounded`、`Double`、`Ascii` |
 | 焦点与开关 | `.focus(Tone::Positive)` 控制焦点色，`Highlight::Fill` 填充背景，`Marker` 使用标记和前景色。`SwitchStyle` 支持 `Check`、`OnOff`、`Track` 和 `labels("开", "关")` |
-| 单个字段 | `.tone(...)`、`.switch_style(...)` 或 `.style(FieldStyle { bold: true, ..Default::default() })`。只改变表现，原有角色、布尔值、键盘动作和文档不变 |
+| 单个字段 | `.tone(...)`、`.button_align(...)`、`.compact_height()`、`.switch_style(...)` 或 `.style(FieldStyle { bold: true, ..Default::default() })`。只改变表现，原有角色、布尔值、键盘动作和文档不变 |
 | 动态调整 | `.responsive(\|view, page\| ...)` 每帧从基础样式开始，允许按列数、行数和输入方式覆盖布局和样式。回调应无副作用。`session.resolve(metrics)` 可读取结果 |
 
 `text_scale` 以宿主当前字体为基准，范围 75% 至 200%。宿主先选择字号再测量格宽，响应回调中的字号写入会被忽略，以免列数反复跳变。物理终端字体由终端程序管理。缩小间距或选择紧凑模式不会降低宿主提供的触摸下限。自定义字体可能采用不同的字符宽度表，请用中英文、组合字和表情一起测试。

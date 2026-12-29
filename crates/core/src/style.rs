@@ -38,6 +38,8 @@ pub enum Density {
     Compact,
     #[default]
     Auto,
+    /// Single-line form controls get at least two rows. A terminal uses
+    /// three to leave a whole row of padding on each side of the text.
     Comfortable,
 }
 
@@ -228,6 +230,8 @@ pub struct Style {
     /// Desired horizontal space outside the brackets of full-width
     /// actions and prompts. The focus marker shares this space.
     pub control_padding: u16,
+    /// Label alignment for full-width commands and primary actions.
+    pub button_align: crate::Align,
     pub column_gap: u16,
     pub row_gap: u16,
     /// Preferred width of the value column. None adapts to the available
@@ -253,6 +257,7 @@ impl Default for Style {
             margin: None,
             vertical_margin: None,
             control_padding: 1,
+            button_align: crate::Align::Center,
             column_gap: 2,
             row_gap: 0,
             value_width: None,
@@ -313,6 +318,12 @@ impl Style {
         self.control_padding = columns;
         self
     }
+    /// Align action labels inside their frames. Disclosure rows and
+    /// editable text keep their leading edge.
+    pub fn button_align(mut self, align: crate::Align) -> Self {
+        self.button_align = align;
+        self
+    }
     pub fn value_width(mut self, width: u16) -> Self {
         self.value_width = Some(width);
         self
@@ -337,6 +348,10 @@ impl Style {
 pub struct FieldStyle {
     pub tone: Option<Tone>,
     pub switch: Option<SwitchStyle>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button_align: Option<crate::Align>,
+    /// Omit the optional vertical padding of a comfortable field.
+    pub compact_height: bool,
     pub bold: bool,
 }
 impl FieldStyle {

@@ -206,7 +206,7 @@ impl Scene {
                     _ => true,
                 };
                 if draw {
-                    self.write(cells.sub(x, w), glyph, color, run.bold, false);
+                    self.write(cells.sub(x, w), glyph, color, run.bold, crate::Align::Start);
                 }
                 x += w;
             }

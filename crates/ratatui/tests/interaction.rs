@@ -550,3 +550,83 @@ fn a_held_cancel_survives_announced_progress() {
     g.touch_end(x, y, &mut s, &mut input).unwrap();
     assert!(s.progress().is_none());
 }
+
+#[test]
+fn tall_controls_keep_their_ink_cursor_and_clicks_on_the_same_field() {
+    use cellweft_core::grid::{Metrics, Scene};
+
+    let mut s = make(0).style(Style::default().density(Density::Comfortable));
+    s.send(Intent::on("name", Action::Focus)).unwrap();
+    let mut grid = Grid::default();
+    let mut input = Input::default();
+    let scene = Scene::terminal(&s, Metrics::pointer(82, 32), 0);
+    let rect = scene.region("field:name").unwrap().rect;
+    assert_eq!(rect.h, 3);
+    let (first, middle, last) = (rect.y as u16, rect.y as u16 + 1, rect.y as u16 + 2);
+    let idle = paint(&mut grid, &s, &input, 82, 32);
+    assert_eq!(find(&idle, "名").1, middle);
+    let (x, y) = find(&idle, "读");
+    assert_eq!(y, middle);
+    assert_eq!(idle[(x, first)].bg, idle[(x, middle)].bg);
+    assert_eq!(idle[(x, last)].bg, idle[(x, middle)].bg);
+    assert_eq!(idle[(x, first)].symbol(), " ");
+    assert_eq!(idle[(x, last)].symbol(), " ");
+
+    use ratatui::style::Modifier;
+    assert!(grid.hover(x, first));
+    let hover = paint(&mut grid, &s, &input, 82, 32);
+    assert!(hover[(x, middle)].modifier.contains(Modifier::UNDERLINED));
+    assert!(!hover[(x, first)].modifier.contains(Modifier::UNDERLINED));
+    assert!(!hover[(x, last)].modifier.contains(Modifier::UNDERLINED));
+
+    for row in [first, middle, last] {
+        grid.click(grid.generation(), x, row, &mut s, &mut input)
+            .unwrap();
+        input.key(&mut s, Key::Ctrl('a')).unwrap();
+        input.key(&mut s, Key::Paste("雨7".into())).unwrap();
+        let mut term = Terminal::new(TestBackend::new(82, 32)).unwrap();
+        term.draw(|f| grid.draw(f, &s, &input, 0)).unwrap();
+        let caret = term.get_cursor_position().unwrap();
+        let buffer = term.backend().buffer();
+        assert_eq!(caret.y, middle);
+        assert_eq!(find(buffer, "雨").1, middle);
+        assert!(!buffer.content.iter().any(|cell| cell.symbol() == "读"));
+        input.key(&mut s, Key::Escape).unwrap();
+        assert_eq!(
+            find(&paint(&mut grid, &s, &input, 82, 32), "读"),
+            (x, middle)
+        );
+    }
+}
+
+#[test]
+fn paging_past_the_top_padding_does_not_disable_a_visible_label() {
+    let names = ["甲", "乙", "丙", "丁", "戊", "己", "庚", "辛"];
+    let mut s = Session::new(
+        "clip",
+        "列表",
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, label)| Field::switch(&format!("opt{i}"), label, false))
+            .collect(),
+    )
+    .unwrap()
+    .chrome(Chrome {
+        header: false,
+        ..Chrome::minimal()
+    })
+    .with_layout(layout::fullscreen())
+    .style(Style::default().density(Density::Comfortable).gap(2, 1));
+    let mut grid = Grid::default();
+    let mut input = Input::default();
+    let before = paint(&mut grid, &s, &input, 56, 10);
+    assert_eq!(find(&before, "丙").1, 9);
+    grid.key(&mut s, &mut input, Key::PageDown).unwrap();
+    let visible = paint(&mut grid, &s, &input, 56, 10);
+    let (x, y) = find(&visible, "丙");
+    assert_eq!(y, 0);
+    grid.click(grid.generation(), x, y, &mut s, &mut input)
+        .unwrap();
+    assert_eq!(s.form().values()["opt2"], Value::Flag(true));
+}

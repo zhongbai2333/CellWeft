@@ -208,6 +208,18 @@ impl Field {
         self.style.tone = Some(tone);
         self
     }
+    /// Override the page's button alignment, e.g. `Align::Start` for
+    /// full-width actions used as list rows.
+    pub fn button_align(mut self, align: crate::Align) -> Self {
+        self.style.button_align = Some(align);
+        self
+    }
+    /// Omit extra vertical padding, e.g. for repeated search results.
+    /// Wrapped text, inline help and the host's touch minima still fit.
+    pub fn compact_height(mut self) -> Self {
+        self.style.compact_height = true;
+        self
+    }
     pub fn switch_style(mut self, style: crate::SwitchStyle) -> Self {
         self.style.switch = Some(style);
         self

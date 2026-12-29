@@ -17,6 +17,16 @@ impl Region {
 }
 
 impl Scene {
+    /// Fixed touch bands may still have one spare row on a TTY. Keep the
+    /// complete target, but end the visible face at the matching bottom
+    /// inset. This agrees with the terminal's rounded-down text midpoint.
+    pub(super) fn fill_control(&mut self, mut rect: Cells, lines: usize, color: u32) {
+        if self.terminal_host && rect.h.saturating_sub(lines) % 2 == 1 {
+            rect.h -= 1;
+        }
+        self.fill(rect, color);
+    }
+
     /// Inset the ink, not the target. Reserve the same focus strip on
     /// both sides before wrapping so a focus change cannot move a label.
     pub(super) fn control_inset(&self, width: u16) -> u16 {
@@ -70,7 +80,7 @@ impl Scene {
         } else {
             (cues.button, color)
         };
-        self.fill(r, self.theme.surface);
+        self.fill_control(r, 1, self.theme.surface);
         self.framed(r, label, edges, color, true);
     }
 }

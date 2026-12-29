@@ -1,7 +1,7 @@
 use super::{Cells, Region, Scene};
 use crate::{
-    Action, Control, Density, Field, Highlight, Intent, Layout, Presentation, Session, Value,
-    layout::tracks,
+    Action, Align, Control, Density, Field, Highlight, Intent, Layout, Presentation, Session,
+    Value, layout::tracks,
 };
 use unicode_width::UnicodeWidthStr;
 
@@ -362,10 +362,19 @@ impl Scene {
         let visible = field.control.formatted();
         let cues = s.cues_for(&field.id, self.cues);
         let touch = self.metrics.touch_mode();
-        let h = usize::from(self.metrics.min_h.max(match self.style.density {
-            Density::Comfortable => 2,
-            _ => 1,
-        }));
+        // Pixel hosts can center ink on a half-row. A terminal needs an
+        // extra row only when a single line would have asymmetric padding.
+        // Keep touch minima independent of this style preference.
+        let roomy = self.style.density == Density::Comfortable && !field.style.compact_height;
+        let rows_for = |lines: usize| {
+            let preferred = if roomy && lines == 1 {
+                2 + usize::from(self.terminal_host)
+            } else {
+                lines
+            };
+            preferred.max(usize::from(self.metrics.min_h))
+        };
+        let h = rows_for(1);
         let button = self.metrics.min_w.max(3);
         let disabled = field.disabled
             || (s.button_blocked(&field.id) && matches!(field.control, Control::Button));
@@ -384,7 +393,7 @@ impl Scene {
             let width = inner - pad * 2;
             let label = prompt_lines(&field.label, width.max(2).into());
             let rect = Cells {
-                h: h.max(label.len()),
+                h: rows_for(label.len()),
                 ..area
             };
             let hints = error
@@ -402,7 +411,11 @@ impl Scene {
                 } else {
                     theme.muted
                 };
-                self.fill(rect, theme.surface);
+                self.fill_control(
+                    rect,
+                    if visible.is_empty() { label.len() } else { 1 },
+                    theme.surface,
+                );
                 if selected {
                     self.strong(rect.sub(0, 1), &self.style.symbols.focus.to_string(), ink)
                 }
@@ -464,7 +477,7 @@ impl Scene {
             let inset = self.control_inset(area.w);
             let width = area.w - 2 * inset - 4;
             let lines = super::wrap(&label, width.into());
-            let rows = lines.len().max(h);
+            let rows = rows_for(lines.len());
             let rect = Cells { h: rows, ..area };
             let show_help =
                 !field.help.is_empty() && matches!(pass, Pass::Details | Pass::Measure(_));
@@ -485,15 +498,24 @@ impl Scene {
                 let filled =
                     !locked && (primary || selected && self.style.highlight == Highlight::Fill);
                 let ink = if filled { theme.background } else { color };
-                self.fill(rect, if filled { color } else { theme.surface });
+                self.fill_control(
+                    rect,
+                    lines.len(),
+                    if filled { color } else { theme.surface },
+                );
                 if selected {
                     self.strong(rect.sub(0, 1), &self.style.symbols.focus.to_string(), ink);
                 }
                 let span = rect.sub(inset, rect.w - 2 * inset);
                 let [left, right] = if locked { cues.disabled } else { cues.button };
-                if primary && lines.len() == 1 {
+                let align = field.style.button_align.unwrap_or(if expanded.is_some() {
+                    Align::Start
+                } else {
+                    self.style.button_align
+                });
+                if primary && align == Align::Center && lines.len() == 1 {
                     let text = format!("{left} {label} {right}");
-                    self.write(span, &text, ink, true, true);
+                    self.center(span, &text, ink);
                 } else {
                     self.strong(span.sub(0, 1), &left.to_string(), ink);
                     self.strong(span.tail(1), &right.to_string(), ink);
@@ -510,7 +532,7 @@ impl Scene {
                             text,
                             ink,
                             primary || selected || field.style.bold,
-                            primary,
+                            align,
                         );
                     }
                 }
@@ -618,11 +640,12 @@ impl Scene {
             _ => 0,
         };
         if filled {
-            self.fill(
+            self.fill_control(
                 Cells {
                     h: end - area.y,
                     ..area
                 },
+                label_rows + if split { h + 1 } else { 1 },
                 bg,
             );
         }
@@ -697,7 +720,7 @@ impl Scene {
                 &field.label,
                 fg,
                 field.style.bold,
-                false,
+                Align::Start,
             );
             if menu {
                 self.strong(
@@ -812,7 +835,7 @@ impl Scene {
                     } else {
                         primary.rect = center;
                     }
-                    self.fill(primary.rect, theme.surface);
+                    self.fill_control(primary.rect, 1, theme.surface);
                     let tight;
                     let caption = if compact {
                         tight = format!("{current}{unit}");
@@ -858,15 +881,22 @@ impl Scene {
                         } else {
                             action
                         };
-                        self.fill(
+                        self.fill_control(
                             part,
+                            1,
                             if active {
                                 theme.surface
                             } else {
                                 theme.background
                             },
                         );
-                        self.write(part, &display, color, active || field.style.bold, true);
+                        self.write(
+                            part,
+                            &display,
+                            color,
+                            active || field.style.bold,
+                            Align::Center,
+                        );
                         let mut entry = Region::command(
                             format!("option:{}:{n}", field.id),
                             part,
@@ -902,7 +932,7 @@ impl Scene {
                     let ink = if error.is_some() { theme.error } else { action };
                     match &field.control {
                         Control::Text { .. } => {
-                            self.fill(value, theme.surface);
+                            self.fill_control(value, 1, theme.surface);
                             self.framed(value, &display, cues.editor, ink, false);
                         }
                         Control::Button if symbols.action == crate::Symbols::default().action => {
@@ -913,11 +943,11 @@ impl Scene {
                             // A second, low-contrast track behind just the
                             // state looks like a separate switch on touch hosts.
                             let color = if filled { fg } else { ink };
-                            self.write(value, &display, color, field.style.bold, false);
+                            self.write(value, &display, color, field.style.bold, Align::Start);
                         }
                         _ => {
-                            self.fill(value, theme.surface);
-                            self.write(value, &display, ink, field.style.bold, false);
+                            self.fill_control(value, 1, theme.surface);
+                            self.write(value, &display, ink, field.style.bold, Align::Start);
                         }
                     }
                     if stack {
