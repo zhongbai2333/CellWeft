@@ -20,6 +20,8 @@ pub use navigation::{TransitionCue, TransitionKind, TransitionSample, WindowFade
 #[cfg(feature = "motion")]
 mod transitions;
 pub use timing::{Damage, FrameTime, Layer};
+#[cfg(feature = "components")]
+mod buttons;
 mod controls;
 mod cues;
 mod document;
@@ -157,6 +159,10 @@ pub struct Region {
     /// Disclosure semantics are different from a persisted checkbox value.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expanded: Option<bool>,
+    /// The button opens a separate choice dialog.
+    #[cfg(feature = "components")]
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub opens_dialog: bool,
     /// A composite with directional navigation can nominate a single stop
     /// in the platform Tab sequence. This does not hide other items from AT.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -185,6 +191,8 @@ impl Region {
             help: String::new(),
             checked: None,
             expanded: None,
+            #[cfg(feature = "components")]
+            opens_dialog: false,
             tab_stop: None,
             disabled: false,
             invalid: false,

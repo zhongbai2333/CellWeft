@@ -214,6 +214,16 @@ impl Field {
         self.style.button_align = Some(align);
         self
     }
+    /// Override a button's visual cue without changing its label or binding.
+    /// A plain [Field::button] adopts the full-row command presentation.
+    #[cfg(feature = "components")]
+    pub fn button_cue(mut self, cue: crate::ButtonCue) -> Self {
+        if self.presentation.is_none() && matches!(self.control, Control::Button) {
+            self.presentation = Some(Presentation::Command);
+        }
+        self.style.button_cue = Some(cue);
+        self
+    }
     /// Omit extra vertical padding, e.g. for repeated search results.
     /// Wrapped text, inline help and the host's touch minima still fit.
     pub fn compact_height(mut self) -> Self {

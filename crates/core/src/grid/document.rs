@@ -265,7 +265,22 @@ impl Scene {
                     h: height,
                     ..header.sub(0, back_width)
                 };
-                self.button(hit, "back", "返回", "返回", Intent::Back);
+                #[cfg(feature = "components")]
+                let directional = s.components.directional_buttons;
+                #[cfg(not(feature = "components"))]
+                let directional = false;
+                if directional {
+                    let text = if self.style.symbols.ascii_markers() {
+                        "< 返回"
+                    } else {
+                        "← 返回"
+                    };
+                    self.strong(hit, text, self.cues.action.color(t));
+                    self.nodes
+                        .push(Region::command("back", hit, "返回", Intent::Back));
+                } else {
+                    self.button(hit, "back", "返回", "返回", Intent::Back);
+                }
                 header_end = header_end.max(hit.end());
                 header = header.skip(skip);
                 if header.w < 2 {

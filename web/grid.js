@@ -250,7 +250,8 @@ export function reconcile(container, scene, {cw, rh}) {
       } else if (r.checked !== null) el.setAttribute('aria-pressed',String(r.checked));
       if (typeof r.expanded === 'boolean') el.setAttribute('aria-expanded',String(r.expanded));
       else el.removeAttribute('aria-expanded');
-      if (r.role === 'combobox') el.setAttribute('aria-haspopup','dialog');
+      if (r.role === 'combobox' || r.opens_dialog) el.setAttribute('aria-haspopup','dialog');
+      else el.removeAttribute('aria-haspopup');
       el.setAttribute('aria-disabled',String(r.disabled));
       // Keep every button in the accessibility tree. Only the current
       // member of an arrow-navigable group participates in sequential Tab.

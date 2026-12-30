@@ -40,6 +40,8 @@ pub use theme::*;
 
 /// Common page builders, shared by the headless and full host crates.
 pub mod prelude {
+    #[cfg(feature = "components")]
+    pub use crate::ButtonCue;
     #[cfg(feature = "motion")]
     pub use crate::Transitions;
     #[cfg(feature = "motion")]

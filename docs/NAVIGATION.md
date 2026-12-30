@@ -35,6 +35,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     ])).focus("run").layout(centered(60));
 
     let app = Session::pages("lookup", [home, detail])?
+        .directional_buttons()
         .transitions(Transitions::default())
         .chrome(Chrome::minimal())
         .submit_with("query", "find")?
@@ -123,6 +124,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 每个窗口或标签使用独立的 `Surface`，用单调时钟调用 `render_at`。只在版本改变且 `cue.from_version` 匹配上一帧时播放一次 `Scene::transition()`。在 `cue.sample(now_ms)` 返回 `None` 时停止。窗口尺寸改变、系统关闭动画或文档被替换时丢弃旧画面。浏览器的 `transitions(terminal)` 在替换画布前调用 `capture(before, scene, dimensions)`，绘制新页并恢复滚动后执行其返回的函数。它不需要额外的网络请求。
 
 本地窗口可以改用 `Surface::window_at`，从 `Scene::window_fade()` 取得裁剪后的可见字符。按 `next_ms` 调用 `animate`，只需更新 `Damage.fade`，字段消失时移除绘制层。原生桥把临时字符放在本地回复的 `fade` 字段里。普通 `Scene` 序列化只携带过渡参数，不携带上一页的字符。验证见[终端](../crates/cellweft/tests/fades.rs)、[Web](../scripts/web/navigation.cjs)、[桌面](../native/desktop/src/tests.rs)和[移动端](../native/mobile/tests/roundtrip.rs)用例。
+
+## 用按钮提示操作结果
+
+上面的 `directional_buttons()` 需要 `components`。启用后，主操作保留实色底和居中文字，页头返回键显示 `← 返回`，`link` 和绑定到页面的 `command` 在右端显示 `→`。折叠组用左侧的 `▸` 和 `▾` 表示状态。普通操作继续使用原来的边框。省略这一行即可沿用默认外观。
+
+应用在回调里决定去哪里时，可以对单个按钮调用 `.button_cue(...)`。标记提示按下后的结果，应用仍然要绑定相应动作。
+
+| 用途 | 写法 |
+| --- | --- |
+| 进入下一页 | `button("files", "文件与记录").button_cue(ButtonCue::Navigate)` |
+| 显示当前值，打开选项菜单 | `button("theme", "外观 · 夜间").button_cue(ButtonCue::MenuValue)` |
+| 给常用入口配一个字符 | `bind_command(button("prefs", "设置").button_cue(ButtonCue::Icon('⚙')), Intent::push("settings"))` |
+| 让主操作保留边框 | `primary("apply", "应用").button_cue(ButtonCue::Framed)` |
+
+`NavigateValue` 和 `MenuValue` 只拆分第一个 ` · `，两侧各有一个空格。右侧的值使用次要文字色，空间不足时移到名称下方。标题本身可能含有间隔号时，使用 `Navigate` 或 `Menu` 就能保留完整标题。`Back`、`Plain` 分别用于返回和无框文字。禁用时保留原来的不可用标记。
+
+只改文字可以用 `live_label`，要同步改变图标则用 `live_action`，让回调一次返回 `(String, ButtonCue)`。两者都保留原来的字段 ID 和焦点。图标、箭头和折叠标记由网格绘制，读屏和逐行模式仍能取得完整名称与当前值。点击图标或按钮留白都激活同一控件。
+
+用 `Menu` 或 `MenuValue` 标记打开选择对话框的按钮。网格会给它设置 `Region::opens_dialog`，浏览器会向读屏软件提供 `aria-haspopup="dialog"`。原地展开的内容用 `disclosure`，它会自动维护 `aria-expanded`。启用 `components` 并手写 `Region` 结构体字面量时，普通区域填写 `opens_dialog: false`。
+
+图标按字符格宽度和名称一起对齐。放不下时优先保留文字。使用 `Symbols::ascii()` 时，方向键改用 `<`、`>` 和 `v`，非 ASCII 装饰图标省略。可在[按钮测试](../crates/core/tests/button_cues.rs)中查看跨宽度、触摸和对比色检查。
 
 ## 按需出现的内容
 

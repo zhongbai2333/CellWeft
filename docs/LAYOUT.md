@@ -177,7 +177,9 @@ pub fn page() -> Session {
 | `value_width(20)` | 为标签右侧的值指定目标宽度。分段选项用完这一列的宽度。步进器按取值上下限预留数字和单位，数字变化时不移动加减按钮 |
 | `frame(content).padding(2, 1)` | 只调整容器内部。嵌套时边框和内边距会累加。若只想区分字重或颜色，可以用 `lead(name).marker("")`、`note(meta).indent(0)` 和普通段落共用左边缘 |
 
-格宽和行高不同，距离按列和行指定。宿主把剩余的不足一格的像素用于居中，并保留安全区域。两侧遇到奇数剩余列时允许相差一列。`Style::button_align` 可设为 `Align::Start`、`Align::Center` 或 `Align::End`，单个按钮上的设置优先。使用完整结构体字面量时，`Style` 需补上 `button_align`，`FieldStyle` 需补上 `button_align` 和 `compact_height`。也可以用 `..Default::default()` 继承默认值。
+格宽和行高不同，距离按列和行指定。宿主把剩余的不足一格的像素用于居中，并保留安全区域。两侧遇到奇数剩余列时允许相差一列。`Style::button_align` 可设为 `Align::Start`、`Align::Center` 或 `Align::End`，单个按钮上的设置优先。[带方向标记的按钮](NAVIGATION.md#用按钮提示操作结果)默认将名称靠左，导航箭头和菜单标记固定在右端。
+
+使用完整结构体字面量时，`Style` 需补上 `button_align`，`FieldStyle` 需补上 `button_align` 和 `compact_height`。启用 `components` 时，`FieldStyle` 还需指定 `button_cue: None`。也可以用 `..Default::default()` 继承默认值。
 
 终端只能在整行上绘制文字。宽松模式下，单行表单控件上下各留一行，文字和编辑光标都在中间。能按像素居中的宿主保留两行高度。多行标题先按可用列宽换行。触摸模式下，若固定行数使上下无法平分，终端会少画最后一行底色，整块区域仍能点击。自绘区域的 `Painter::fill` 保留开发者给定的矩形。
 

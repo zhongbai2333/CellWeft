@@ -412,7 +412,13 @@ impl Compiler {
         };
         Ok(match block.0 {
             #[cfg(feature = "components")]
-            Part::Command(field, intent) => {
+            Part::Command(mut field, intent) => {
+                if !matches!(field.control, crate::Control::Button) {
+                    return Err(invalid(&field.id));
+                }
+                field
+                    .presentation
+                    .get_or_insert(crate::Presentation::Command);
                 self.components.commands.insert(field.id.clone(), intent);
                 self.compile(field.into(), section, path, depth)?
             }

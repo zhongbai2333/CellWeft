@@ -65,7 +65,7 @@ pub(crate) struct MountedPage {
 #[derive(Clone)]
 pub(super) struct Condition(pub Rc<dyn Fn(&Session) -> bool>);
 #[derive(Clone)]
-pub(super) struct Label(pub Rc<dyn Fn(&Session) -> String>);
+pub(super) struct Label(pub crate::component::ButtonLabel);
 impl fmt::Debug for Condition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("condition")
@@ -125,7 +125,26 @@ pub fn live_primary(id: &str, label: impl Fn(&Session) -> String + 'static) -> B
 /// Keep field-specific help, style and accessible group when only the label
 /// changes. The field ID and value semantics never change.
 pub fn live_label(field: Field, label: impl Fn(&Session) -> String + 'static) -> Block {
-    Block(Part::LiveLabel(field, Label(Rc::new(label))))
+    let cue = field.style.button_cue;
+    Block(Part::LiveLabel(
+        field,
+        Label(Rc::new(move |s| (label(s), cue))),
+    ))
+}
+
+/// Refresh a caption and its decorative cue together without remounting the
+/// button. Uses the same visibility and refresh rules as [live_label].
+pub fn live_action(
+    field: Field,
+    label: impl Fn(&Session) -> (String, crate::ButtonCue) + 'static,
+) -> Block {
+    Block(Part::LiveLabel(
+        field.button_cue(crate::ButtonCue::Plain),
+        Label(Rc::new(move |s| {
+            let (text, cue) = label(s);
+            (text, Some(cue))
+        })),
+    ))
 }
 
 /// Recompute a button's label without remounting its state or changing focus.
@@ -136,13 +155,39 @@ pub fn live_button(id: &str, label: impl Fn(&Session) -> String + 'static) -> Bl
 /// Bind a button to a framework operation without a callback. Navigation
 /// destinations are checked while compiling the application.
 pub fn command(id: &str, label: &str, intent: Intent) -> Block {
-    Block(Part::Command(button(id, label), intent))
+    bind_command(button(id, label), intent)
+}
+
+/// Bind a styled button to the same checked operation as [command].
+/// Non-button controls are rejected during page compilation.
+pub fn bind_command(field: Field, intent: Intent) -> Block {
+    Block(Part::Command(field, intent))
 }
 pub fn link(id: &str, label: &str, destination: &str) -> Block {
     command(id, label, Intent::push(destination))
 }
 
 impl Session {
+    /// Opt in to arrows for navigation, an unframed header back key,
+    /// quieter disclosure rows, and unframed primary actions. Other commands
+    /// keep their frames. Override individual buttons with [Field::button_cue].
+    ///
+    ///     use cellweft_core::prelude::*;
+    ///     let home = Page::new("home", "首页", stack(blocks![
+    ///         primary("find", "查找"),
+    ///         bind_command(button("prefs", "设置").button_cue(ButtonCue::Icon('⚙')),
+    ///                      Intent::push("settings")),
+    ///     ]));
+    ///     let prefs = Page::new("settings", "设置",
+    ///         button("theme", "外观 · 夜间").button_cue(ButtonCue::MenuValue));
+    ///     let app = Session::pages("demo", [home, prefs])?.directional_buttons();
+    ///     # Ok::<(), PageError>(())
+    pub fn directional_buttons(mut self) -> Self {
+        self.components.directional_buttons = true;
+        self.layout_changed();
+        self
+    }
+
     /// Compile all routes once. The first route is the home page.
     pub fn pages(id: &str, pages: impl IntoIterator<Item = Page>) -> Result<Self, PageError> {
         let mut compiler = Compiler::default();

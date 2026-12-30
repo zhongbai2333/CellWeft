@@ -467,21 +467,33 @@ impl Scene {
             field.presentation,
             Some(Presentation::Command | Presentation::Primary | Presentation::Disclosure)
         ) {
-            let primary = field.presentation == Some(Presentation::Primary);
             let expanded = match field.control {
                 Control::Switch { value } => Some(value),
                 _ => None,
             };
-            let label = match expanded {
-                Some(true) => format!("▾ {}", field.label),
-                Some(false) => format!("▸ {}", field.label),
-                None => field.label.clone(),
+            let cue = if locked {
+                crate::ButtonCue::Framed
+            } else {
+                s.button_cue(field)
+            };
+            // Legacy frames wrap the triangle as part of the text. In the
+            // directional style the triangle gets its own column and color.
+            let framed = expanded
+                .filter(|_| cue == crate::ButtonCue::Framed)
+                .map(|open| format!("{} {}", if open { '▾' } else { '▸' }, field.label));
+            let caption = super::buttons::Caption::measure(
+                self,
+                area.w,
+                field,
+                cue,
+                expanded,
+                framed.as_deref().unwrap_or(&field.label),
+            );
+            let rect = Cells {
+                h: rows_for(caption.height()),
+                ..area
             };
             let inset = self.control_inset(area.w);
-            let width = area.w - 2 * inset - 4;
-            let lines = super::wrap(&label, width.into());
-            let rows = rows_for(lines.len());
-            let rect = Cells { h: rows, ..area };
             let show_help =
                 !field.help.is_empty() && matches!(pass, Pass::Details | Pass::Measure(_));
             let help = error.or_else(|| show_help.then_some(&field.help));
@@ -489,56 +501,7 @@ impl Scene {
                 .map(|t| super::wrap(t, usize::from(area.w - inset - 2)))
                 .unwrap_or_default();
             if !pass.measures() {
-                let color = if locked {
-                    theme.muted
-                } else if primary {
-                    field.style.tone.unwrap_or(crate::Tone::Accent).color(theme)
-                } else if selected {
-                    self.style.focus.color(theme)
-                } else {
-                    field.style.tone.unwrap_or(cues.action).color(theme)
-                };
-                let filled =
-                    !locked && (primary || selected && self.style.highlight == Highlight::Fill);
-                let ink = if filled { theme.background } else { color };
-                self.fill_control(
-                    rect,
-                    lines.len(),
-                    if filled { color } else { theme.surface },
-                );
-                if selected {
-                    self.strong(rect.sub(0, 1), &self.style.symbols.focus.to_string(), ink);
-                }
-                let span = rect.sub(inset, rect.w - 2 * inset);
-                let [left, right] = if locked { cues.disabled } else { cues.button };
-                let align = field.style.button_align.unwrap_or(if expanded.is_some() {
-                    Align::Start
-                } else {
-                    self.style.button_align
-                });
-                if primary && align == Align::Center && lines.len() == 1 {
-                    let text = format!("{left} {label} {right}");
-                    self.center(span, &text, ink);
-                } else {
-                    self.strong(span.sub(0, 1), &left.to_string(), ink);
-                    self.strong(span.tail(1), &right.to_string(), ink);
-                    for (line, text) in lines.iter().enumerate() {
-                        // Use the same vertical extent for a one-line label
-                        // and its edges. Each host centers ink inside the run.
-                        let band = if lines.len() == 1 {
-                            rect
-                        } else {
-                            rect.line(line + (rows - lines.len()) / 2)
-                        };
-                        self.write(
-                            band.sub(inset + 2, width),
-                            text,
-                            ink,
-                            primary || selected || field.style.bold,
-                            align,
-                        );
-                    }
-                }
+                caption.paint(self, rect, selected, locked, cues);
                 let mut node = Region::command(
                     format!("field:{}", field.id),
                     rect,
@@ -546,6 +509,8 @@ impl Scene {
                     Intent::on(&field.id, Action::Activate),
                 );
                 node.expanded = expanded;
+                node.opens_dialog =
+                    matches!(cue, crate::ButtonCue::Menu | crate::ButtonCue::MenuValue);
                 node.disabled = locked;
                 node.invalid = error.is_some();
                 node.help = error.unwrap_or(&field.help).clone();

@@ -67,7 +67,8 @@ impl Form {
         self.gates.get(index) == Some(&true)
     }
     #[cfg(feature = "components")]
-    pub(crate) fn label(&mut self, index: usize, label: String) {
+    pub(crate) fn label(&mut self, index: usize, label: String, cue: Option<crate::ButtonCue>) {
+        self.fields[index].style.button_cue = cue;
         if crate::valid_id(&label) {
             self.fields[index].label = label;
         } else {

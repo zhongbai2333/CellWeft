@@ -160,6 +160,10 @@ impl Default for Symbols {
     }
 }
 impl Symbols {
+    pub(crate) fn ascii_markers(self) -> bool {
+        self.rail.is_ascii() && self.filled.is_ascii() && self.thumb.is_ascii()
+    }
+
     /// Plain ASCII for the chrome. Labels retain the application's language.
     pub fn ascii() -> Self {
         Self {
@@ -343,13 +347,42 @@ impl Style {
     }
 }
 
-/// Overrides are purely visual. They never change a field's value, role or ID.
+/// Optional cues for the button, primary and command builders.
+/// The complete label remains the accessible name. Value rows opt
+/// into splitting the first " · " in "name · value". Ordinary titles
+/// containing a middle dot are never split.
+#[cfg(feature = "components")]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ButtonCue {
+    /// Keep the standard frame even with directional buttons enabled.
+    Framed,
+    /// Just the label, e.g. the main action on a page.
+    Plain,
+    /// A decorative glyph before the label. Omitted when space is tight.
+    Icon(char),
+    /// Return to the previous view.
+    Back,
+    /// A destination, with a trailing arrow.
+    Navigate,
+    /// A destination with an end-aligned summary.
+    NavigateValue,
+    /// A choice dialog, with a trailing down arrow and a popup hint for hosts.
+    Menu,
+    /// A choice dialog with its current value and the same popup hint.
+    MenuValue,
+}
+
+/// Presentation hints never change a field's value, role or ID.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
 pub struct FieldStyle {
     pub tone: Option<Tone>,
     pub switch: Option<SwitchStyle>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub button_align: Option<crate::Align>,
+    #[cfg(feature = "components")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub button_cue: Option<ButtonCue>,
     /// Omit the optional vertical padding of a comfortable field.
     pub compact_height: bool,
     pub bold: bool,
@@ -416,7 +449,7 @@ impl Cues {
     }
 
     pub(crate) fn automatic(symbols: Symbols) -> Self {
-        if symbols.rail.is_ascii() && symbols.filled.is_ascii() && symbols.thumb.is_ascii() {
+        if symbols.ascii_markers() {
             Self::ascii()
         } else {
             Self::default()

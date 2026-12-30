@@ -178,11 +178,12 @@ pub fn control(field: Field, w: impl Widget) -> Block {
 }
 
 pub(crate) type Gate = (std::ops::Range<usize>, Rc<dyn Fn(&Session) -> bool>);
-type ButtonLabel = (usize, Rc<dyn Fn(&Session) -> String>);
+pub(crate) type ButtonLabel = Rc<dyn Fn(&Session) -> (String, Option<crate::ButtonCue>)>;
 #[derive(Default)]
 pub(crate) struct Registry {
     pub(crate) gates: Vec<Gate>,
-    pub(crate) labels: Vec<ButtonLabel>,
+    pub(crate) labels: Vec<(usize, ButtonLabel)>,
+    pub(crate) directional_buttons: bool,
     pub(crate) commands: BTreeMap<String, crate::Intent>,
     pub(crate) conditions: Vec<(usize, Value, std::ops::Range<usize>)>,
     pub(crate) items: Vec<Mounted>,

@@ -149,8 +149,8 @@ impl Session {
             .apply_conditions(&self.components.conditions, range, rules, gates);
         for (index, label) in &self.components.labels {
             if self.form.shown(*index) {
-                let text = label(self);
-                self.form.label(*index, text);
+                let (text, cue) = label(self);
+                self.form.label(*index, text, cue);
             }
         }
     }
