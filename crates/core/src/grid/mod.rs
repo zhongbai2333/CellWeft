@@ -34,7 +34,7 @@ mod panes;
 mod prose;
 mod surface;
 pub use panes::Panes;
-pub use surface::{Event, Surface};
+pub use surface::{Arrow, Event, Surface};
 
 use crate::{Align, Intent, Notice, Progress, Theme};
 use serde::{Deserialize, Serialize};

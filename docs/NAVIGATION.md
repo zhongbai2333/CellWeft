@@ -146,6 +146,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 图标按字符格宽度和名称一起对齐。放不下时优先保留文字。使用 `Symbols::ascii()` 时，方向键改用 `<`、`>` 和 `v`，非 ASCII 装饰图标省略。可在[按钮测试](../crates/core/tests/button_cues.rs)中查看跨宽度、触摸和对比色检查。
 
+## 用方向键在相邻控件之间移动
+
+将 `.spatial_navigation()` 接在 `Session::page(...)?` 或 `Session::pages(...)?` 后面即可。这个选项与按钮样式相互独立，默认保留原有的顺序导航。使用 `Surface` 的宿主和终端 `Grid` 根据自己最后绘制的字符格定位，同一页面可以在两个窗口中排成不同的列数。
+
+```rust
+use cellweft_core::{Field, Session, layout::grid};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let page = Session::page("books", "书目", grid(2, 16, [
+        Field::button("shelf", "书架"), Field::button("settings", "设置"),
+        Field::button("files", "文件"), Field::button("more", "更多"),
+    ]))?.spatial_navigation();
+    cellweft::run(page)
+}
+```
+
+- 宽屏从“书架”按 → 到“设置”，再按 ↓ 到“更多”。窗口收成一列后，按 ↓ 从“书架”到“设置”。到达边缘后焦点停在原处。隐藏和禁用的目标不参与定位。
+- 上下移动经过一个占满整行的按钮时，会记住进入前所在的列。Tab 和 Shift+Tab 仍按表单顺序遍历，逐行读屏命令也保留原来的顺序。
+- 输入时左右键移动光标。数值、滑轨、开关和选项保留左右调值。同一字段的多个热区只算一个控件。
+- 并排的折叠标题用左右键切换，回车或空格展开。单独一行的折叠标题还可以右键展开、左键收起。弹窗打开时方向键留在弹窗内。
+
+自建终端宿主要把按键交给 `Grid::key`，单独的 `Input::key` 没有布局信息。基于 `Surface` 的宿主传递当前版本的 `key:left`、`key:right`、`key:up`、`key:down`。加减键使用 `key:increase`、`key:decrease`。完整示例见[方向键测试](../crates/core/tests/spatial.rs)。
+
 ## 按需出现的内容
 
 - `disclosure` 自动提供展开状态、可点击标题和键盘入口。收起时保留子字段值，标题本身不参与保存和撤销。常用设置应直接露出。

@@ -3,7 +3,7 @@ mod multiline;
 use crate::{Input, Key};
 use cellweft_core::{
     Action, Control, DialogKind, Editor, Intent, Reject, Session, Signal, Theme,
-    grid::{FrameTime, Ink, Metrics, Scene, Surface},
+    grid::{Arrow, FrameTime, Ink, Metrics, Scene, Surface},
 };
 use ratatui::{
     Frame,
@@ -91,8 +91,8 @@ impl Grid {
             .saturating_add_signed(delta)
             .min(self.text_max);
     }
-    /// Directional navigation through wrapped read-only panels is local to
-    /// a particular viewport. Other keys go straight to the shared adapter.
+    /// The painted viewport owns directional focus and wrapped panel scrolling.
+    /// Editors and value controls keep the shared input adapter's bindings.
     pub fn key(&mut self, s: &mut Session, input: &mut Input, key: Key) -> Result<Signal, Reject> {
         self.entered = true;
         self.contact = None;
@@ -148,6 +148,20 @@ impl Grid {
                 self.offset.saturating_add(step)
             };
             return Ok(Signal::None);
+        }
+        if !input.in_text() && s.dialog().is_none() {
+            let arrow = match key {
+                Key::Up => Some(Arrow::Up),
+                Key::Down => Some(Arrow::Down),
+                Key::Move(cellweft_core::Motion::Left, _) => Some(Arrow::Left),
+                Key::Move(cellweft_core::Motion::Right, _) => Some(Arrow::Right),
+                _ => None,
+            };
+            if let Some(arrow) = arrow
+                && self.surface.move_focus(s, arrow)?
+            {
+                return Ok(Signal::None);
+            }
         }
         input.key(s, key)
     }
@@ -310,7 +324,7 @@ impl Grid {
                     .ok_or(Reject::Unsupported)?;
                 input.issue(s, intent)
             }
-            Target::Press(key) => input.key(s, key.clone()),
+            Target::Press(key) => self.key(s, input, key.clone()),
             Target::Scroll(delta) => {
                 self.scroll_text(*delta);
                 Ok(Signal::None)
@@ -378,6 +392,7 @@ impl Grid {
         let a = f.area();
         paint(f, a, t.foreground, t.background);
         if a.width < 24 || a.height < 6 {
+            self.surface.invalidate();
             self.fade = fade::Fade::default();
             put(f, a, "Min 24 x 6", t.warning);
             return;
@@ -396,12 +411,10 @@ impl Grid {
         };
         let mut surface = std::mem::take(&mut self.surface);
         surface.set_scroll_row(self.offset);
-        let snapshot;
         let scene = if let Some(time) = time {
             surface.terminal_at(s, metrics, time)
         } else {
-            snapshot = Scene::terminal(s, metrics, phase);
-            &snapshot
+            surface.terminal(s, metrics, phase)
         };
         self.animated = scene.animated && !input.in_text();
         if self.animated {
@@ -645,7 +658,7 @@ impl Grid {
             height,
         );
         if self.touch {
-            self.touch_bar(f, line, s, input, scene.cues());
+            self.touch_bar(f, line, s, input, scene);
         } else {
             let hints: &[&str] = if reading {
                 &[
@@ -656,6 +669,12 @@ impl Grid {
                 &[
                     "Enter 确认   Esc 取消   Ctrl+A 全选   Ctrl+Z 撤销",
                     "Enter 确认   Esc 取消",
+                ]
+            } else if s.uses_spatial_navigation() && s.dialog().is_none() {
+                &[
+                    "方向键 移动或调值  Tab 依次切换  Enter 操作  / 命令  F6 线性  q 退出",
+                    "方向键 移动或调值  Tab 切换  Enter 操作",
+                    "方向键 移动或调值",
                 ]
             } else {
                 &[
@@ -673,14 +692,7 @@ impl Grid {
         }
     }
 
-    fn touch_bar(
-        &mut self,
-        f: &mut Frame,
-        pad: Rect,
-        s: &Session,
-        input: &Input,
-        cues: cellweft_core::Cues,
-    ) {
+    fn touch_bar(&mut self, f: &mut Frame, pad: Rect, s: &Session, input: &Input, scene: &Scene) {
         use cellweft_core::Motion;
         let t = s.theme();
         let capacity = usize::from(pad.width / 6);
@@ -697,6 +709,17 @@ impl Grid {
         } else {
             let mut keys = vec![("↑", Key::Up), ("↓", Key::Down)];
             if let Some(field) = s.form().current().filter(|f| !f.read_only) {
+                if s.uses_spatial_navigation()
+                    && capacity >= 6
+                    && (matches!(field.control, Control::Button | Control::Text { .. })
+                        || field.expanded().is_some())
+                    && scene.has_horizontal_peer(&field.id)
+                {
+                    keys.extend([
+                        ("←", Key::Move(Motion::Left, false)),
+                        ("→", Key::Move(Motion::Right, false)),
+                    ]);
+                }
                 match field.control {
                     Control::Stepper { .. } if capacity >= 6 => keys.extend([
                         ("−", Key::Char('-')),
@@ -743,7 +766,7 @@ impl Grid {
                 ..pad
             };
             let bg = if i % 2 == 0 { t.surface } else { t.background };
-            soft_key(f, rect, label, cues, t, bg);
+            soft_key(f, rect, label, scene.cues(), t, bg);
             self.hits.push(Hit {
                 rect,
                 target: Target::Press(key),

@@ -159,6 +159,8 @@ impl Desktop {
                         | "key:down"
                         | "key:left"
                         | "key:right"
+                        | "key:decrease"
+                        | "key:increase"
                         | "key:undo"
                         | "key:redo"
                         | "undo"
@@ -310,8 +312,10 @@ fn shortcut(scene: &Scene, key: Key, mods: Modifiers) -> Option<&'static str> {
         Key::V => Some("key:preview"),
         Key::X if scene.task.is_some() => Some("key:stop"),
         Key::J if scene.can_manage_tasks => Some("key:tasks"),
-        Key::ArrowLeft | Key::Minus => Some("key:left"),
-        Key::ArrowRight | Key::Plus => Some("key:right"),
+        Key::ArrowLeft => Some("key:left"),
+        Key::ArrowRight => Some("key:right"),
+        Key::Minus => Some("key:decrease"),
+        Key::Plus => Some("key:increase"),
         _ => None,
     }
 }

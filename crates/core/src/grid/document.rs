@@ -554,6 +554,12 @@ impl Scene {
         } else if chrome.hints {
             let hint = if compact && touch {
                 "点按调整   命令中可撤销"
+            } else if !touch && s.uses_spatial_navigation() {
+                if w >= 46 {
+                    "方向键 移动或调值   Tab 切换   Enter 操作"
+                } else {
+                    "方向键 移动或调值"
+                }
             } else if compact {
                 "↑↓ 选择  ←→ 调整  / 命令  ^Z 撤销"
             } else if touch {

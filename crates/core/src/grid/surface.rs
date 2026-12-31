@@ -3,6 +3,8 @@
 use super::{FrameTime, Metrics, Scene};
 use crate::{Action, Control, Intent, Reject, Session, Signal, Value};
 use serde::Deserialize;
+mod focus;
+pub use focus::Arrow;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Event {
@@ -36,6 +38,8 @@ enum Presentation {
 #[derive(Default)]
 pub struct Surface {
     scroll: Option<usize>,
+    // Preferred column and the revision reached by the last vertical move.
+    column: Option<(u16, u64)>,
     #[cfg(feature = "overlays")]
     flash: super::overlays::FlashClock,
     current: Option<Scene>,
@@ -73,9 +77,14 @@ impl Surface {
     pub fn terminal_at(&mut self, s: &Session, metrics: Metrics, time: FrameTime) -> &Scene {
         self.show(s, metrics, time, Presentation::Terminal)
     }
+    /// The snapshot equivalent of terminal_at, retaining the same key map.
+    pub fn terminal(&mut self, s: &Session, metrics: Metrics, phase: usize) -> &Scene {
+        self.terminal_at(s, metrics, FrameTime::snapshot(phase))
+    }
     /// Explicitly invalidate external presentation data without changing the draft.
     pub fn invalidate(&mut self) {
         self.current = None;
+        self.column = None;
     }
     fn show(
         &mut self,
@@ -86,6 +95,14 @@ impl Surface {
     ) -> &Scene {
         let tty = presentation == Presentation::Terminal;
         let window = presentation == Presentation::Window;
+        if let Some((_, revision)) = self.column
+            && (revision != s.revision()
+                || self.current.as_ref().is_none_or(|old| {
+                    old.metrics != metrics.normalized() || &old.identity != s.view_token()
+                }))
+        {
+            self.column = None;
+        }
         #[cfg(feature = "motion")]
         let mut outgoing = None;
         if self.owner.as_ref() != Some(s.view_token()) {
@@ -264,10 +281,20 @@ impl Surface {
                 };
                 Intent::on(target, Action::Focus)
             }
-            "key:up" => Action::Previous.into(),
-            "key:down" => Action::Next.into(),
-            "key:left" => Action::Decrease.into(),
-            "key:right" => Action::Increase.into(),
+            "key:up" | "key:down" | "key:left" | "key:right" => {
+                let (arrow, fallback) = match e.id.as_str() {
+                    "key:up" => (Arrow::Up, Action::Previous),
+                    "key:down" => (Arrow::Down, Action::Next),
+                    "key:left" => (Arrow::Left, Action::Decrease),
+                    _ => (Arrow::Right, Action::Increase),
+                };
+                if self.move_focus(s, arrow)? {
+                    return Ok(Signal::None);
+                }
+                fallback.into()
+            }
+            "key:decrease" => Action::Decrease.into(),
+            "key:increase" => Action::Increase.into(),
             "key:enter" => Action::Activate.into(),
             "key:back" => Intent::Back,
             "key:forward" => Intent::Forward,

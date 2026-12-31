@@ -68,6 +68,58 @@ fn key_up(k: Key, mods: Modifiers) -> Event {
 }
 
 #[test]
+fn arrow_keys_use_the_live_grid_including_batched_keys_and_reflow() {
+    use cellweft_core::{Field, Session, layout::grid};
+    let ctx = Context::default();
+    let session = Session::page(
+        "a",
+        "位置",
+        grid(
+            2,
+            30,
+            [
+                Field::button("a", "一"),
+                Field::button("b", "二"),
+                Field::button("c", "三"),
+                Field::button("d", "四"),
+            ],
+        ),
+    )
+    .unwrap()
+    .spatial_navigation();
+    let mut app = Desktop::new(session, None);
+    frame(&mut app, &ctx, 1120., 0., vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        1120.,
+        0.1,
+        vec![
+            key(Key::ArrowRight, Modifiers::NONE),
+            key(Key::ArrowDown, Modifiers::NONE),
+        ],
+    );
+    assert_eq!(app.session().form().focus_id(), Some("d"));
+    frame(&mut app, &ctx, 360., 0.2, vec![]);
+    frame(
+        &mut app,
+        &ctx,
+        360.,
+        0.3,
+        vec![key(Key::ArrowLeft, Modifiers::NONE)],
+    );
+    assert_eq!(app.session().form().focus_id(), Some("d"));
+    frame(
+        &mut app,
+        &ctx,
+        360.,
+        0.4,
+        vec![key(Key::ArrowUp, Modifiers::NONE)],
+    );
+    assert_eq!(app.session().form().focus_id(), Some("c"));
+}
+
+#[test]
 fn commands_batched_by_the_window_run_in_arrival_order_until_scope_changes() {
     let ctx = Context::default();
     let mut app = Desktop::new(cellweft_catalog::studio(), None);

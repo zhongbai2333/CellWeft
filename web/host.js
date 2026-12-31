@@ -284,7 +284,7 @@ async function start() {
     } else if (before) {
       if (effect === Effect.Rejected && pending()) focus('edit');
       else if (op === 'key:back' || (op === 'back' && !modal())
-        || (previousFocus && !nodes.has(previousFocus) && !modal()) || op.startsWith('nav:') || ['key:up','key:down','key:left','key:right','key:undo','key:redo','undo','redo'].includes(op)
+        || (previousFocus && !nodes.has(previousFocus) && !modal()) || op.startsWith('nav:') || ['key:up','key:down','key:left','key:right','key:decrease','key:increase','key:undo','key:redo','undo','redo'].includes(op)
         || (!scene.flash && scene.status_error && (['save','key:save'].includes(op)
             || (before.notice.serial !== scene.notice.serial && nodes.get(scene.focus)?.getAttribute('aria-invalid') === 'true')))) {
         if (scene.scope === 'palette') nodes.get(scene.focus)?.scrollIntoView({block:'nearest'});
@@ -428,7 +428,7 @@ async function start() {
       action = {k:'find',z:e.shiftKey ? 'redo' : 'undo',y:'redo'}[key.toLowerCase()];
     } else {
       action = {ArrowDown:'down',ArrowUp:'up',ArrowLeft:'left',ArrowRight:'right',
-        Enter:'enter',' ':'enter','-':'left','+':'right','/':'find','?':'help',F1:'help',F2:'theme',
+        Enter:'enter',' ':'enter','-':'decrease','+':'increase','/':'find','?':'help',F1:'help',F2:'theme',
         x:scene.task ? 'stop' : null,j:scene.can_manage_tasks ? 'tasks' : null,v:'preview'}[key];
     }
     if (typeof action === 'string') {
@@ -438,7 +438,7 @@ async function start() {
       // where reflow would invalidate the in-flight tap.
       const id = e.target.dataset.op;
       if (!modal() && id !== scene.focus && /^(field|dec|inc|range|option|widget):/.test(id)
-          && ['up','down','left','right'].includes(action)
+          && ['up','down','left','right','decrease','increase'].includes(action)
           && e.target.getAttribute('aria-disabled') !== 'true') {
         send('key:focus',{text:id});
       }

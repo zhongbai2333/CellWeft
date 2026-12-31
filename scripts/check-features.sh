@@ -15,7 +15,7 @@ for features in "" components widgets art motion overlays widgets,art widgets,mo
     cargo clippy --locked -p cellweft-core --no-default-features --features "$features" \
         --all-targets -- -D warnings
     cargo test --locked -p cellweft-core --no-default-features --features "$features" \
-        --test components --test art --test motion --test cues --test button_cues --test composition --test navigation --test background --test alignment --test overlays
+        --test components --test art --test motion --test cues --test button_cues --test composition --test navigation --test spatial --test background --test alignment --test overlays
 done
 # Optional sets enable no new runtime dependencies.
 lean=$(cargo tree --locked -p cellweft-core --no-default-features --edges normal --prefix none)

@@ -255,6 +255,7 @@ pub struct Session {
     #[cfg(feature = "overlays")]
     pub(crate) toast: Option<(crate::Toast, Notice)>,
     chrome: Chrome,
+    spatial_navigation: bool,
     view_identity: SessionToken,
     #[cfg(feature = "components")]
     pub(crate) navigation: navigation::Navigation,
@@ -338,6 +339,7 @@ impl Session {
             components: Default::default(),
             id: id.into(),
             chrome: Chrome::default(),
+            spatial_navigation: false,
             view_identity: SessionToken::new(),
             #[cfg(feature = "components")]
             navigation: navigation::Navigation::default(),
@@ -395,6 +397,17 @@ impl Session {
         self.chrome.toolbar = toolbar;
         self.layout_changed();
         self
+    }
+    /// Move between fields using their on-screen positions. Tab, Shift+Tab
+    /// and linear readers retain the form's logical order. No layout-specific
+    /// key bindings are needed when a row wraps into several rows.
+    pub fn spatial_navigation(mut self) -> Self {
+        self.spatial_navigation = true;
+        self.layout_changed();
+        self
+    }
+    pub fn uses_spatial_navigation(&self) -> bool {
+        self.spatial_navigation
     }
     /// Override the default action, input, option and progress markers.
     /// When omitted, an ASCII track in the resolved style selects ASCII cues.

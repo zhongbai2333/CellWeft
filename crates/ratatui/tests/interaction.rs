@@ -86,6 +86,86 @@ fn keyboard_and_pointer_use_same_action() {
     assert_eq!(s.form().focus_id(), k.form().focus_id());
 }
 #[test]
+fn arrows_follow_the_painted_grid_but_tab_and_editing_keep_their_order() {
+    use cellweft_core::layout::grid;
+    for mut g in [Grid::default(), Grid::touch()] {
+        let mut s = Session::page(
+            "home",
+            "首页",
+            grid(
+                2,
+                20,
+                [
+                    Field::text("q", "书名", "海风", 20),
+                    Field::button("find", "查找"),
+                    Field::button("books", "书架"),
+                    Field::button("more", "更多"),
+                ],
+            ),
+        )
+        .unwrap()
+        .spatial_navigation();
+        let mut input = Input::default();
+        let right = Key::Move(Motion::Right, false);
+        let left = Key::Move(Motion::Left, false);
+        for (key, id) in [
+            (right.clone(), "find"),
+            (Key::Down, "more"),
+            (left.clone(), "books"),
+            (Key::BackTab, "find"),
+            (Key::Tab, "books"),
+            (Key::Up, "q"),
+            (Key::Enter, "q"),
+            (left.clone(), "q"),
+            (Key::Char('上'), "q"),
+        ] {
+            paint(&mut g, &s, &input, 84, 24);
+            g.key(&mut s, &mut input, key).unwrap();
+            assert_eq!(s.form().focus_id(), Some(id));
+        }
+        assert_eq!(input.editing().unwrap().1.text(), "海上风");
+        g.key(&mut s, &mut input, Key::Escape).unwrap();
+        assert_eq!(s.form().values()["q"], Value::Text("海风".into()));
+        paint(&mut g, &s, &input, 32, 12);
+        g.key(&mut s, &mut input, right).unwrap();
+        assert_eq!(s.form().focus_id(), Some("q"));
+        g.key(&mut s, &mut input, Key::Down).unwrap();
+        assert_eq!(s.form().focus_id(), Some("find"));
+        assert!(!s.notice().error);
+    }
+}
+
+#[test]
+fn touch_bar_only_offers_horizontal_movement_in_a_row() {
+    let mut s = Session::page(
+        "home",
+        "首页",
+        layout::grid(
+            2,
+            28,
+            [Field::button("a", "书架"), Field::button("b", "更多")],
+        ),
+    )
+    .unwrap()
+    .spatial_navigation();
+    let mut g = Grid::touch();
+    let mut input = Input::default();
+    let wide = paint(&mut g, &s, &input, 84, 24);
+    let (x, y) = find(&wide, "→");
+    assert!(y >= 22);
+    g.touch_start(x, y);
+    g.touch_end(x, y, &mut s, &mut input).unwrap();
+    assert_eq!(s.form().focus_id(), Some("b"));
+    let narrow = paint(&mut g, &s, &input, 48, 24);
+    assert!(
+        !narrow
+            .content
+            .iter()
+            .any(|cell| matches!(cell.symbol(), "←" | "→"))
+    );
+}
+
+#[test]
 fn editor_traps_shortcuts_and_palette_searches_cjk() {
     let mut s = make(0);
     let mut i = Input::default();
